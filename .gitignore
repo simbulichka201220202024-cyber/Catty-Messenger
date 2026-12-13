@@ -1,0 +1,46 @@
+# Python / caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+env/
+
+# PyInstaller / Installer builds
+build/
+dist/
+*.spec
+payload/
+payload.zip
+CattySetup.exe
+*.exe
+
+# Local runtime user data & secrets (never commit!)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.crt
+*.cer
+trusted_hosts.json
+launcher_prefs.json
+install_meta.json
+install_info.json
+uploads/
+webview_data/
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
