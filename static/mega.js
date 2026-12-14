@@ -3101,6 +3101,53 @@ function updateComposerContextUI() {
   }
 }
 
+let _lastMsgInputSelOffsets = null;
+let _msgInputTrackerBound = false;
+
+function _ensureMsgInputSelectionTracker(inp) {
+  if (_msgInputTrackerBound || !inp || inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') return;
+  _msgInputTrackerBound = true;
+  const saveSel = () => {
+    const el = $('msg-input');
+    if (!el || document.activeElement !== el) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const r = sel.getRangeAt(0);
+    if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return;
+    const s = _measureMsgInputDomOffset(el, r.startContainer, r.startOffset);
+    const e = _measureMsgInputDomOffset(el, r.endContainer, r.endOffset);
+    if (s !== null) {
+      const endV = e === null ? s : e;
+      _lastMsgInputSelOffsets = s <= endV ? { start: s, end: endV } : { start: endV, end: s };
+    }
+  };
+  inp.addEventListener('keyup', saveSel);
+  inp.addEventListener('mouseup', saveSel);
+  inp.addEventListener('input', saveSel);
+  inp.addEventListener('focus', saveSel);
+}
+
+function _snapMsgInputOffsetToBoundary(text, offset, biasRight = false) {
+  const str = String(text || '');
+  let pos = Math.max(0, Math.min(str.length, Number(offset) || 0));
+  if (pos === 0 || pos === str.length) return pos;
+  if (typeof _splitGraphemes === 'function') {
+    let acc = 0;
+    for (const g of _splitGraphemes(str)) {
+      const next = acc + g.length;
+      if (pos === acc) return acc;
+      if (pos < next) return biasRight ? next : acc;
+      acc = next;
+    }
+    return str.length;
+  }
+  const code = str.charCodeAt(pos);
+  if (code >= 0xDC00 && code <= 0xDFFF) {
+    return biasRight ? Math.min(str.length, pos + 1) : pos - 1;
+  }
+  return pos;
+}
+
 function _serializeMsgInputNode(node) {
   if (!node) return '';
   if (node.nodeType === 3) return node.nodeValue || '';
@@ -3132,7 +3179,16 @@ function getMsgInputText(inpEl = null) {
   return _serializeMsgInputNode(inp).replace(/\u00A0/g, ' ');
 }
 
-function _buildMsgInputFragment(text) {
+function _createMsgInputEmojiSpan(emojiStr) {
+  const node = createAppleEmojiNode(emojiStr, 19, true);
+  if (node && node.nodeType === 1) {
+    node.contentEditable = 'false';
+    node.setAttribute('spellcheck', 'false');
+  }
+  return node;
+}
+
+function _buildMsgInputFragment(text, skipSentinel = false) {
   const frag = document.createDocumentFragment();
   const str = String(text || '');
   if (!str) return frag;
@@ -3148,11 +3204,7 @@ function _buildMsgInputFragment(text) {
           frag.appendChild(document.createTextNode(buf));
           buf = '';
         }
-        const node = createAppleEmojiNode(seg, 19);
-        if (node && node.nodeType === 1) {
-          node.contentEditable = 'false';
-        }
-        frag.appendChild(node);
+        frag.appendChild(_createMsgInputEmojiSpan(seg));
       } else {
         buf += seg;
       }
@@ -3161,7 +3213,7 @@ function _buildMsgInputFragment(text) {
   } else {
     frag.appendChild(document.createTextNode(str));
   }
-  if (str.endsWith('\n')) {
+  if (!skipSentinel && str.endsWith('\n')) {
     const sentinel = document.createElement('br');
     sentinel.dataset.cattySentinel = '1';
     frag.appendChild(sentinel);
@@ -3176,6 +3228,13 @@ function _measureMsgInputDomOffset(root, targetNode, targetOffset) {
     if (found) return;
     if (node === targetNode) {
       if (node.nodeType === 3) {
+        const parentEl = node.parentNode;
+        if (parentEl && parentEl.nodeType === 1 && parentEl.classList && parentEl.classList.contains('catty-apple-emoji')) {
+          const len = (parentEl.dataset.emoji || parentEl.textContent || '').length;
+          acc += targetOffset > 0 ? len : 0;
+          found = true;
+          return;
+        }
         acc += Math.min(targetOffset, (node.nodeValue || '').length);
         found = true;
         return;
@@ -3202,6 +3261,12 @@ function _measureMsgInputDomOffset(root, targetNode, targetOffset) {
     }
     if (node.nodeType !== 1) return;
     if (node.classList && node.classList.contains('catty-apple-emoji')) {
+      if (node.contains(targetNode)) {
+        const len = (node.dataset.emoji || node.textContent || '').length;
+        acc += targetOffset > 0 ? len : 0;
+        found = true;
+        return;
+      }
       acc += (node.dataset.emoji || node.textContent || '').length;
       return;
     }
@@ -3228,22 +3293,40 @@ function _measureMsgInputDomOffset(root, targetNode, targetOffset) {
 
 function _getMsgInputSelectionOffsets(inpEl = null) {
   const inp = inpEl || $('msg-input');
-  const fullLen = getMsgInputText(inp).length;
+  const text = getMsgInputText(inp);
+  const fullLen = text.length;
   if (!inp) return { start: 0, end: 0 };
+  _ensureMsgInputSelectionTracker(inp);
   if (inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') {
     return { start: inp.selectionStart ?? fullLen, end: inp.selectionEnd ?? fullLen };
   }
   const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return { start: fullLen, end: fullLen };
+  if (!sel || sel.rangeCount === 0) {
+    if (_lastMsgInputSelOffsets) {
+      return {
+        start: _snapMsgInputOffsetToBoundary(text, Math.min(fullLen, _lastMsgInputSelOffsets.start)),
+        end: _snapMsgInputOffsetToBoundary(text, Math.min(fullLen, _lastMsgInputSelOffsets.end), true),
+      };
+    }
+    return { start: fullLen, end: fullLen };
+  }
   const range = sel.getRangeAt(0);
   if (!inp.contains(range.startContainer) || !inp.contains(range.endContainer)) {
+    if (_lastMsgInputSelOffsets) {
+      return {
+        start: _snapMsgInputOffsetToBoundary(text, Math.min(fullLen, _lastMsgInputSelOffsets.start)),
+        end: _snapMsgInputOffsetToBoundary(text, Math.min(fullLen, _lastMsgInputSelOffsets.end), true),
+      };
+    }
     return { start: fullLen, end: fullLen };
   }
   const s = _measureMsgInputDomOffset(inp, range.startContainer, range.startOffset);
   const e = _measureMsgInputDomOffset(inp, range.endContainer, range.endOffset);
-  const start = s === null ? fullLen : s;
-  const end = e === null ? start : e;
-  return start <= end ? { start, end } : { start: end, end: start };
+  const start = _snapMsgInputOffsetToBoundary(text, s === null ? fullLen : s);
+  const end = _snapMsgInputOffsetToBoundary(text, e === null ? start : e, true);
+  const res = start <= end ? { start, end } : { start: end, end: start };
+  _lastMsgInputSelOffsets = res;
+  return res;
 }
 
 function _resolveMsgInputDomPoint(root, charOffset) {
@@ -3275,72 +3358,152 @@ function _resolveMsgInputDomPoint(root, charOffset) {
   return { node: root, offset: children.length };
 }
 
+function _scrollMsgInputCaretIntoView(inp, range) {
+  if (!inp || !range) return;
+  try {
+    if (inp.scrollHeight <= inp.clientHeight + 2) return;
+    let rect = null;
+    const rects = range.getClientRects ? range.getClientRects() : null;
+    if (rects && rects.length > 0) rect = rects[rects.length - 1];
+    else if (range.startContainer && range.startContainer.nodeType === 1) {
+      rect = range.startContainer.getBoundingClientRect();
+    } else {
+      const pNode = range.startContainer && range.startContainer.childNodes
+        ? range.startContainer.childNodes[Math.max(0, range.startOffset - 1)]
+        : null;
+      if (pNode && pNode.getBoundingClientRect) rect = pNode.getBoundingClientRect();
+    }
+    if (!rect || (!rect.height && !rect.top && !rect.bottom)) return;
+    const boxRect = inp.getBoundingClientRect();
+    const pad = 6;
+    if (rect.bottom > boxRect.bottom - pad) {
+      inp.scrollTop += (rect.bottom - boxRect.bottom + pad);
+    } else if (rect.top < boxRect.top + pad) {
+      inp.scrollTop -= (boxRect.top + pad - rect.top);
+    }
+  } catch (_e) {}
+}
+
 function _setMsgInputSelectionOffsets(inpEl, startOffset, endOffset = startOffset) {
   const inp = inpEl || $('msg-input');
   if (!inp) return;
   if (inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') {
-    inp.focus();
+    inp.focus({ preventScroll: true });
     inp.setSelectionRange(startOffset, endOffset);
     return;
   }
-  inp.focus();
+  const text = getMsgInputText(inp);
+  const s = _snapMsgInputOffsetToBoundary(text, startOffset);
+  const e = _snapMsgInputOffsetToBoundary(text, endOffset, true);
+  inp.focus({ preventScroll: true });
   const sel = window.getSelection();
   if (!sel) return;
-  const p1 = _resolveMsgInputDomPoint(inp, startOffset);
-  const p2 = _resolveMsgInputDomPoint(inp, endOffset);
+  const p1 = _resolveMsgInputDomPoint(inp, s);
+  const p2 = _resolveMsgInputDomPoint(inp, e);
   const range = document.createRange();
   try {
     range.setStart(p1.node, p1.offset);
     range.setEnd(p2.node, p2.offset);
     sel.removeAllRanges();
     sel.addRange(range);
-  } catch (e) {}
+    _lastMsgInputSelOffsets = s <= e ? { start: s, end: e } : { start: e, end: s };
+    _scrollMsgInputCaretIntoView(inp, range);
+  } catch (_e) {}
 }
 
-function _msgInputNeedsDomNormalize(inp, text) {
-  if (!text) return inp.childNodes.length > 0;
-  const children = Array.from(inp.childNodes);
-  let hasSentinel = false;
-  for (let i = 0; i < children.length; i++) {
-    const ch = children[i];
-    if (ch.nodeType === 3) {
-      if (typeof _UNICODE_EMOJI_RE !== 'undefined' && _UNICODE_EMOJI_RE.test(ch.nodeValue || '')) {
-        const map = typeof _getAppleEmojiMap === 'function' ? _getAppleEmojiMap() : null;
-        if (map && map.size > 0 && typeof _splitGraphemes === 'function') {
-          for (const g of _splitGraphemes(ch.nodeValue || '')) {
-            if (map.has(g) || map.has(g.replace(/\uFE0F/g, ''))) return true;
-          }
-        }
-      }
-    } else if (ch.nodeType === 1) {
-      if (ch.classList && ch.classList.contains('catty-apple-emoji')) continue;
-      if (ch.tagName === 'BR' && ch.dataset.cattySentinel && i === children.length - 1) {
-        hasSentinel = true;
-        continue;
-      }
-      return true;
-    } else {
-      return true;
+function _syncMsgInputSentinel(inp) {
+  if (!inp) return;
+  const text = getMsgInputText(inp);
+  const wantsSentinel = text.endsWith('\n');
+  const sentinels = Array.from(inp.querySelectorAll('br[data-catty-sentinel="1"]'));
+  for (let i = 0; i < sentinels.length; i++) {
+    const isValidLast = wantsSentinel && i === sentinels.length - 1 && sentinels[i] === inp.lastChild;
+    if (!isValidLast) sentinels[i].remove();
+  }
+  if (wantsSentinel) {
+    const last = inp.lastChild;
+    if (!last || last.nodeType !== 1 || last.tagName !== 'BR' || !last.dataset.cattySentinel) {
+      const sentinel = document.createElement('br');
+      sentinel.dataset.cattySentinel = '1';
+      inp.appendChild(sentinel);
     }
   }
-  const wantsSentinel = text.endsWith('\n');
-  return wantsSentinel !== hasSentinel;
+}
+
+function _textHasSupportedAppleEmoji(str) {
+  if (!str || typeof _UNICODE_EMOJI_RE === 'undefined' || !_UNICODE_EMOJI_RE.test(str)) return false;
+  const map = typeof _getAppleEmojiMap === 'function' ? _getAppleEmojiMap() : null;
+  if (!map || map.size === 0 || typeof _splitGraphemes !== 'function') return false;
+  for (const g of _splitGraphemes(str)) {
+    if (map.has(g) || map.has(g.replace(/\uFE0F/g, ''))) return true;
+  }
+  return false;
 }
 
 function syncMsgInputRichContent() {
   const inp = $('msg-input');
   if (!inp || inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') return;
+  _ensureMsgInputSelectionTracker(inp);
   const text = getMsgInputText(inp);
   if (!text) {
     if (inp.childNodes.length > 0) inp.innerHTML = '';
+    _lastMsgInputSelOffsets = { start: 0, end: 0 };
     return;
   }
-  if (!_msgInputNeedsDomNormalize(inp, text)) return;
+
+  let hasForeignElement = false;
+  const textNodesToConvert = [];
+  const children = Array.from(inp.childNodes);
+  for (let i = 0; i < children.length; i++) {
+    const ch = children[i];
+    if (ch.nodeType === 3) {
+      if (_textHasSupportedAppleEmoji(ch.nodeValue || '')) {
+        textNodesToConvert.push(ch);
+      }
+    } else if (ch.nodeType === 1) {
+      if (ch.classList && ch.classList.contains('catty-apple-emoji')) {
+        if (ch.firstChild) {
+          const em = ch.dataset.emoji || ch.textContent || '';
+          ch.dataset.emoji = em;
+          ch.textContent = '';
+          ch.contentEditable = 'false';
+        }
+        continue;
+      }
+      if (ch.tagName === 'BR' && (!ch.dataset.cattySentinel || i === children.length - 1)) {
+        continue;
+      }
+      hasForeignElement = true;
+      break;
+    } else {
+      hasForeignElement = true;
+      break;
+    }
+  }
+
+  if (!hasForeignElement && textNodesToConvert.length === 0) {
+    _syncMsgInputSentinel(inp);
+    return;
+  }
+
   const hadFocus = document.activeElement === inp;
+  const prevScrollTop = inp.scrollTop;
   const offsets = hadFocus ? _getMsgInputSelectionOffsets(inp) : null;
-  const frag = _buildMsgInputFragment(text);
-  inp.innerHTML = '';
-  inp.appendChild(frag);
+
+  if (hasForeignElement) {
+    const frag = _buildMsgInputFragment(text, false);
+    inp.innerHTML = '';
+    inp.appendChild(frag);
+  } else {
+    for (const tn of textNodesToConvert) {
+      if (!tn.parentNode) continue;
+      const frag = _buildMsgInputFragment(tn.nodeValue || '', true);
+      tn.parentNode.replaceChild(frag, tn);
+    }
+    _syncMsgInputSentinel(inp);
+  }
+
+  inp.scrollTop = prevScrollTop;
   if (hadFocus && offsets) {
     _setMsgInputSelectionOffsets(inp, offsets.start, offsets.end);
   }
@@ -3349,6 +3512,7 @@ function syncMsgInputRichContent() {
 function setMsgInputText(str, focusAtEnd = false) {
   const inp = $('msg-input');
   if (!inp) return;
+  _ensureMsgInputSelectionTracker(inp);
   const text = String(str || '');
   if (inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') {
     inp.value = text;
@@ -3360,7 +3524,8 @@ function setMsgInputText(str, focusAtEnd = false) {
     return;
   }
   inp.innerHTML = '';
-  if (text) inp.appendChild(_buildMsgInputFragment(text));
+  if (text) inp.appendChild(_buildMsgInputFragment(text, false));
+  _lastMsgInputSelOffsets = { start: text.length, end: text.length };
   autoResizeMsgInput();
   if (focusAtEnd) {
     _setMsgInputSelectionOffsets(inp, text.length, text.length);
@@ -3370,8 +3535,16 @@ function setMsgInputText(str, focusAtEnd = false) {
 function autoResizeMsgInput() {
   const inp = $('msg-input');
   if (!inp) return;
-  inp.style.height = 'auto';
-  inp.style.height = Math.min(120, Math.max(36, inp.scrollHeight)) + 'px';
+  const prevScroll = inp.scrollTop;
+  const curH = inp.style.height ? parseFloat(inp.style.height) : inp.clientHeight;
+  inp.style.height = '36px';
+  const targetH = Math.min(120, Math.max(36, inp.scrollHeight));
+  inp.style.height = targetH + 'px';
+  if (prevScroll > 0 && targetH >= 120) {
+    inp.scrollTop = prevScroll;
+  } else if (curH !== targetH && prevScroll > 0) {
+    inp.scrollTop = prevScroll;
+  }
 }
 
 function toggleTtlMenu(e) {
@@ -3477,10 +3650,13 @@ function _renderEmojiGridItems(gridBox) {
     btn.type = 'button';
     btn.className = 'emoji-cell';
     if (typeof createAppleEmojiNode === 'function') {
-      btn.appendChild(createAppleEmojiNode(em, 24));
+      btn.appendChild(createAppleEmojiNode(em, 24, true));
     } else {
       btn.textContent = em;
     }
+    btn.onmousedown = (ev) => {
+      ev.preventDefault();
+    };
     btn.onclick = () => {
       _recordRecentEmoji(em);
       insertIntoInput(em);
@@ -3535,11 +3711,14 @@ function renderPopoverContent() {
         b.className = 'emoji-cat-btn' + (!emojiSearchQuery && activeEmojiCat === c.id ? ' active' : '');
         b.title = c.name;
         if (typeof createAppleEmojiNode === 'function' && c.id >= 0) {
-          b.appendChild(createAppleEmojiNode(c.icon, 18));
+          b.appendChild(createAppleEmojiNode(c.icon, 18, true));
         } else {
           b.textContent = c.icon;
           b.style.fontSize = '15px';
         }
+        b.onmousedown = (ev) => {
+          ev.preventDefault();
+        };
         b.onclick = (ev) => {
           ev.stopPropagation();
           emojiSearchQuery = '';
@@ -3567,11 +3746,76 @@ function renderPopoverContent() {
 function insertIntoInput(str) {
   const inp = $('msg-input');
   if (!inp) return;
-  const text = getMsgInputText(inp);
+  _ensureMsgInputSelectionTracker(inp);
+  const rawStr = String(str || '');
+  if (!rawStr) return;
+  if (inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') {
+    const start = inp.selectionStart ?? inp.value.length;
+    const end = inp.selectionEnd ?? inp.value.length;
+    const next = inp.value.slice(0, start) + rawStr + inp.value.slice(end);
+    inp.value = next;
+    autoResizeMsgInput();
+    inp.focus();
+    const pos = start + rawStr.length;
+    inp.setSelectionRange(pos, pos);
+    return;
+  }
+
+  const textBefore = getMsgInputText(inp);
   const { start, end } = _getMsgInputSelectionOffsets(inp);
-  const next = text.slice(0, start) + str + text.slice(end);
+  const safeStart = _snapMsgInputOffsetToBoundary(textBefore, start);
+  const safeEnd = _snapMsgInputOffsetToBoundary(textBefore, end, true);
+  const nextPos = safeStart + rawStr.length;
+
+  const sel = window.getSelection();
+  let useDomIncremental = Boolean(
+    sel &&
+    sel.rangeCount > 0 &&
+    inp.contains(sel.getRangeAt(0).startContainer) &&
+    inp.contains(sel.getRangeAt(0).endContainer)
+  );
+
+  if (useDomIncremental) {
+    try {
+      const range = sel.getRangeAt(0);
+      // Avoid inserting inside a non-editable emoji span
+      const startSpan = range.startContainer.nodeType === 1
+        ? range.startContainer.closest('.catty-apple-emoji')
+        : (range.startContainer.parentElement ? range.startContainer.parentElement.closest('.catty-apple-emoji') : null);
+      if (startSpan && inp.contains(startSpan)) {
+        const p = _resolveMsgInputDomPoint(inp, safeStart);
+        range.setStart(p.node, p.offset);
+        const p2 = _resolveMsgInputDomPoint(inp, safeEnd);
+        range.setEnd(p2.node, p2.offset);
+      }
+      if (!range.collapsed) range.deleteContents();
+
+      const frag = document.createDocumentFragment();
+      const parts = rawStr.split('\n');
+      for (let pi = 0; pi < parts.length; pi++) {
+        if (parts[pi]) frag.appendChild(_buildMsgInputFragment(parts[pi], true));
+        if (pi < parts.length - 1) frag.appendChild(document.createElement('br'));
+      }
+      const lastInserted = frag.lastChild;
+      if (lastInserted) {
+        range.insertNode(frag);
+        range.setStartAfter(lastInserted);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      _syncMsgInputSentinel(inp);
+      _lastMsgInputSelOffsets = { start: nextPos, end: nextPos };
+      autoResizeMsgInput();
+      _scrollMsgInputCaretIntoView(inp, range);
+      return;
+    } catch (_err) {
+      useDomIncremental = false;
+    }
+  }
+
+  const next = textBefore.slice(0, safeStart) + rawStr + textBefore.slice(safeEnd);
   setMsgInputText(next, false);
-  const nextPos = start + str.length;
   _setMsgInputSelectionOffsets(inp, nextPos, nextPos);
 }
 
@@ -3580,11 +3824,13 @@ function wrapSelection(prefix, suffix) {
   if (!inp) return;
   const text = getMsgInputText(inp);
   const { start, end } = _getMsgInputSelectionOffsets(inp);
-  const sel = text.slice(start, end) || 'текст';
+  const safeStart = _snapMsgInputOffsetToBoundary(text, start);
+  const safeEnd = _snapMsgInputOffsetToBoundary(text, end, true);
+  const sel = text.slice(safeStart, safeEnd) || 'текст';
   const replaced = prefix + sel + suffix;
-  const next = text.slice(0, start) + replaced + text.slice(end);
+  const next = text.slice(0, safeStart) + replaced + text.slice(safeEnd);
   setMsgInputText(next, false);
-  _setMsgInputSelectionOffsets(inp, start + prefix.length, start + prefix.length + sel.length);
+  _setMsgInputSelectionOffsets(inp, safeStart + prefix.length, safeStart + prefix.length + sel.length);
 }
 
 async function sendStickerMsg(stickerId) {

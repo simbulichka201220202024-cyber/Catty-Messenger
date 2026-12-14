@@ -227,6 +227,52 @@ if _IS_WIN:
     _CF_UNICODETEXT = 13
     _CF_HDROP = 15
 
+    _CATTY_EXTRA_INFO = 0x43415459  # "CATY"
+
+    _WH_KEYBOARD_LL = 13
+    _WH_MOUSE_LL = 14
+    _WM_MOUSEMOVE = 0x0200
+    _WM_QUIT = 0x0012
+    _LLMHF_INJECTED = 0x00000001
+    _LLMHF_LOWER_IL_INJECTED = 0x00000002
+    _LLKHF_INJECTED = 0x00000010
+    _LLKHF_LOWER_IL_INJECTED = 0x00000020
+
+    class _MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("pt", wintypes.POINT),
+            ("mouseData", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", _ULONG_PTR),
+        ]
+
+    class _KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", wintypes.DWORD),
+            ("scanCode", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", _ULONG_PTR),
+        ]
+
+    _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+    _user32.SetWindowsHookExW.argtypes = (ctypes.c_int, _HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
+    _user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    _user32.UnhookWindowsHookEx.argtypes = (ctypes.c_void_p,)
+    _user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+    _user32.CallNextHookEx.argtypes = (ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    _user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    _user32.GetMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT)
+    _user32.GetMessageW.restype = wintypes.BOOL
+    _user32.TranslateMessage.argtypes = (ctypes.POINTER(wintypes.MSG),)
+    _user32.DispatchMessageW.argtypes = (ctypes.POINTER(wintypes.MSG),)
+    _user32.GetForegroundWindow.argtypes = ()
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+    _user32.GetCursorPos.restype = wintypes.BOOL
+
     def _send_inputs(items: list[_INPUT]) -> int:
         if not items:
             return 0
@@ -242,7 +288,7 @@ if _IS_WIN:
             mouseData=wintypes.DWORD(mouse_data & 0xFFFFFFFF),
             dwFlags=wintypes.DWORD(flags),
             time=0,
-            dwExtraInfo=0,
+            dwExtraInfo=_CATTY_EXTRA_INFO,
         )
         return inp
 
@@ -260,7 +306,7 @@ if _IS_WIN:
             wScan=wintypes.WORD(scan & 0xFFFF),
             dwFlags=wintypes.DWORD(flags),
             time=0,
-            dwExtraInfo=0,
+            dwExtraInfo=_CATTY_EXTRA_INFO,
         )
         return inp
 
@@ -273,9 +319,42 @@ if _IS_WIN:
             wScan=wintypes.WORD(code_unit & 0xFFFF),
             dwFlags=wintypes.DWORD(flags),
             time=0,
-            dwExtraInfo=0,
+            dwExtraInfo=_CATTY_EXTRA_INFO,
         )
         return inp
+
+    _comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
+
+    class _OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", ctypes.c_ssize_t),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    _comdlg32.GetSaveFileNameW.argtypes = (ctypes.POINTER(_OPENFILENAMEW),)
+    _comdlg32.GetSaveFileNameW.restype = wintypes.BOOL
+
 
 
 def _clamp01(v: Any) -> float:
@@ -299,8 +378,160 @@ def get_screen_metrics() -> dict[str, int]:
         return {"width": 1920, "height": 1080, "supported": 0}
 
 
+_OWNER_LOCK_DURATION_SEC = 2.8
+
+
+class _OwnerPriorityGuard:
+    """Monitors genuine physical Windows mouse/keyboard input and blocks remote injection for 2.8s when owner interacts."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._active = False
+        self._lock_until = 0.0
+        self._last_busy_sent = False
+        self._last_ping_at = 0.0
+        self._callbacks: list[Callable[[bool, int], None]] = []
+        self._callbacks_lock = threading.Lock()
+        self._wake_event = threading.Event()
+        self._threads_started = False
+        self._anchor_x = 0
+        self._anchor_y = 0
+        self._anchor_at = 0.0
+        self._mouse_cb = None
+        self._kbd_cb = None
+
+    def register_listener(self, fn: Callable[[bool, int], None]):
+        with self._callbacks_lock:
+            if fn not in self._callbacks:
+                self._callbacks.append(fn)
+
+    def _ensure_started(self):
+        with self._lock:
+            if self._threads_started:
+                return
+            self._threads_started = True
+        threading.Thread(target=self._notifier_loop, daemon=True).start()
+        if _IS_WIN:
+            threading.Thread(target=self._win_hook_loop, daemon=True).start()
+
+    def set_active(self, active: bool):
+        if active:
+            self._ensure_started()
+        emit_clear = False
+        with self._lock:
+            self._active = bool(active)
+            if not active:
+                self._lock_until = 0.0
+                if self._last_busy_sent:
+                    self._last_busy_sent = False
+                    emit_clear = True
+        if emit_clear:
+            self._notify(False, 0)
+        self._wake_event.set()
+
+    def is_locked(self) -> bool:
+        with self._lock:
+            if not self._active:
+                return False
+            return time.monotonic() < self._lock_until
+
+    def trigger_from_hook(self):
+        now = time.monotonic()
+        with self._lock:
+            if not self._active:
+                return
+            self._lock_until = now + _OWNER_LOCK_DURATION_SEC
+        self._wake_event.set()
+
+    def _notify(self, busy: bool, remaining_ms: int):
+        with self._callbacks_lock:
+            listeners = list(self._callbacks)
+        for fn in listeners:
+            try:
+                fn(busy, remaining_ms)
+            except Exception:
+                pass
+
+    def _notifier_loop(self):
+        while True:
+            self._wake_event.wait(timeout=0.25)
+            self._wake_event.clear()
+            now = time.monotonic()
+            action: tuple[bool, int, bool] | None = None
+            with self._lock:
+                locked = self._active and (now < self._lock_until)
+                rem_ms = max(0, int((self._lock_until - now) * 1000)) if locked else 0
+                if locked and (not self._last_busy_sent or now - self._last_ping_at >= 0.7):
+                    first_enter = not self._last_busy_sent
+                    self._last_busy_sent = True
+                    self._last_ping_at = now
+                    action = (True, rem_ms, first_enter)
+                elif not locked and self._last_busy_sent:
+                    self._last_busy_sent = False
+                    self._last_ping_at = now
+                    action = (False, 0, False)
+            if action is not None:
+                busy, rem_ms, first_enter = action
+                if first_enter:
+                    release_all_inputs()
+                self._notify(busy, rem_ms)
+
+    def _win_hook_loop(self):
+        if not _IS_WIN:
+            return
+        try:
+            def _mouse_proc(nCode, wParam, lParam):
+                if nCode >= 0 and lParam and self._active:
+                    try:
+                        st = ctypes.cast(lParam, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
+                        injected = (st.flags & (_LLMHF_INJECTED | _LLMHF_LOWER_IL_INJECTED)) != 0
+                        if not injected and int(st.dwExtraInfo or 0) != _CATTY_EXTRA_INFO:
+                            if int(wParam) != _WM_MOUSEMOVE:
+                                self.trigger_from_hook()
+                            else:
+                                now = time.monotonic()
+                                x, y = int(st.pt.x), int(st.pt.y)
+                                if self._anchor_at == 0.0 or (now - self._anchor_at) > 0.35:
+                                    self._anchor_x, self._anchor_y, self._anchor_at = x, y, now
+                                elif abs(x - self._anchor_x) >= 6 or abs(y - self._anchor_y) >= 6:
+                                    self._anchor_x, self._anchor_y, self._anchor_at = x, y, now
+                                    self.trigger_from_hook()
+                    except Exception:
+                        pass
+                return _user32.CallNextHookEx(None, nCode, wParam, lParam)
+
+            def _kbd_proc(nCode, wParam, lParam):
+                if nCode >= 0 and lParam and self._active:
+                    try:
+                        st = ctypes.cast(lParam, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                        injected = (st.flags & (_LLKHF_INJECTED | _LLKHF_LOWER_IL_INJECTED)) != 0
+                        if not injected and int(st.dwExtraInfo or 0) != _CATTY_EXTRA_INFO:
+                            self.trigger_from_hook()
+                    except Exception:
+                        pass
+                return _user32.CallNextHookEx(None, nCode, wParam, lParam)
+
+            self._mouse_cb = _HOOKPROC(_mouse_proc)
+            self._kbd_cb = _HOOKPROC(_kbd_proc)
+            h_mouse = _user32.SetWindowsHookExW(_WH_MOUSE_LL, self._mouse_cb, None, 0)
+            h_kbd = _user32.SetWindowsHookExW(_WH_KEYBOARD_LL, self._kbd_cb, None, 0)
+            msg = wintypes.MSG()
+            while _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                _user32.TranslateMessage(ctypes.byref(msg))
+                _user32.DispatchMessageW(ctypes.byref(msg))
+            if h_mouse:
+                _user32.UnhookWindowsHookEx(h_mouse)
+            if h_kbd:
+                _user32.UnhookWindowsHookEx(h_kbd)
+        except Exception:
+            pass
+
+
+_OWNER_GUARD = _OwnerPriorityGuard()
+
+
 def handle_mouse_event(ev: dict[str, Any]) -> bool:
-    if not _IS_WIN or not isinstance(ev, dict):
+    if not _IS_WIN or not isinstance(ev, dict) or _OWNER_GUARD.is_locked():
         return False
     action = str(ev.get("action") or "").lower()
     with _INPUT_LOCK:
@@ -360,7 +591,7 @@ def handle_mouse_event(ev: dict[str, Any]) -> bool:
 
 
 def handle_key_event(ev: dict[str, Any]) -> bool:
-    if not _IS_WIN or not isinstance(ev, dict):
+    if not _IS_WIN or not isinstance(ev, dict) or _OWNER_GUARD.is_locked():
         return False
     action = str(ev.get("action") or "").lower()
     if action not in ("down", "up"):
@@ -409,7 +640,7 @@ def handle_key_event(ev: dict[str, Any]) -> bool:
 
 
 def send_paste_shortcut() -> bool:
-    if not _IS_WIN:
+    if not _IS_WIN or _OWNER_GUARD.is_locked():
         return False
     with _INPUT_LOCK:
         ctrl_held = (0xA2 in _PRESSED_VKS) or (0xA3 in _PRESSED_VKS)
@@ -690,6 +921,56 @@ class RemoteInputIn(BaseModel):
     payload: dict[str, Any] = {}
 
 
+class SavePickIn(BaseModel):
+    suggested_name: str = "file.bin"
+    total_size: int = 0
+
+
+def _native_pick_save_path(suggested_name: str) -> str | None:
+    clean_name = sanitize_filename(suggested_name or "file.bin")
+    downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+    if not os.path.isdir(downloads_dir):
+        downloads_dir = os.path.expanduser("~")
+    if _IS_WIN:
+        try:
+            buf = ctypes.create_unicode_buffer(clean_name, 4096)
+            ofn = _OPENFILENAMEW()
+            ofn.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
+            ofn.hwndOwner = _user32.GetForegroundWindow() or None
+            ofn.lpstrFilter = "Все файлы (*.*)\x00*.*\x00\x00"
+            ofn.nFilterIndex = 1
+            ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+            ofn.nMaxFile = 4096
+            ofn.lpstrInitialDir = downloads_dir
+            ofn.lpstrTitle = "Сохранить файл через Catty"
+            ofn.Flags = 0x00080000 | 0x00000002 | 0x00000800 | 0x00000008
+            ok = _comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+            if ok and buf.value:
+                return buf.value
+            return None
+        except Exception:
+            pass
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        t = tk.Tk()
+        t.withdraw()
+        try:
+            t.attributes("-topmost", True)
+        except Exception:
+            pass
+        picked = filedialog.asksaveasfilename(
+            parent=t,
+            initialdir=downloads_dir,
+            initialfile=clean_name,
+            title="Сохранить файл через Catty",
+        )
+        t.destroy()
+        return picked or None
+    except Exception:
+        return None
+
+
 def register_remote_routes(
     target_app: FastAPI,
     *,
@@ -698,12 +979,35 @@ def register_remote_routes(
     app_data_dir: str,
     prefix: str = "/host/remote",
     ws_path: str = "/ws/host_remote",
-    on_ws_connect: Callable[[], None] | None = None,
-    on_ws_disconnect: Callable[[], None] | None = None,
+    on_ws_connect: Callable[..., None] | None = None,
+    on_ws_disconnect: Callable[..., None] | None = None,
 ):
     cleanup_old_clipboard_files(app_data_dir)
     rc_dir = os.path.join(app_data_dir, "remote_clipboard")
     os.makedirs(rc_dir, exist_ok=True)
+
+    local_ws_clients: dict[int, tuple[WebSocket, asyncio.AbstractEventLoop]] = {}
+    local_ws_lock = threading.Lock()
+    save_sessions: dict[str, dict[str, Any]] = {}
+    save_sessions_lock = threading.Lock()
+
+    def _broadcast_local_ws(payload: dict[str, Any]):
+        with local_ws_lock:
+            targets = list(local_ws_clients.values())
+        for ws_conn, loop in targets:
+            try:
+                asyncio.run_coroutine_threadsafe(ws_conn.send_json(payload), loop)
+            except Exception:
+                pass
+
+    def _on_owner_busy_change(busy: bool, remaining_ms: int):
+        _broadcast_local_ws({
+            "t": "owner_busy",
+            "busy": bool(busy),
+            "duration_ms": int(remaining_ms),
+        })
+
+    _OWNER_GUARD.register_listener(_on_owner_busy_change)
 
     def _auth_check(request: Request):
         if not is_localhost_fn(request):
@@ -723,6 +1027,104 @@ def register_remote_routes(
             "is_windows": _IS_WIN,
             "screen": metrics,
         }
+
+    @target_app.post(f"{prefix}/save/pick")
+    async def remote_save_pick(data: SavePickIn, request: Request):
+        _auth_check(request)
+        picked = await asyncio.to_thread(_native_pick_save_path, data.suggested_name)
+        if not picked:
+            return {"cancelled": True}
+        final_path = os.path.abspath(picked)
+        os.makedirs(os.path.dirname(final_path), exist_ok=True)
+        part_path = final_path + f".cattypart.{secrets.token_hex(4)}"
+        fh = await asyncio.to_thread(open, part_path, "wb")
+        save_id = secrets.token_urlsafe(16)
+        with save_sessions_lock:
+            save_sessions[save_id] = {
+                "final_path": final_path,
+                "part_path": part_path,
+                "fh": fh,
+                "written": 0,
+                "total_size": max(0, int(data.total_size or 0)),
+                "lock": threading.Lock(),
+                "created_at": time.monotonic(),
+            }
+        return {
+            "cancelled": False,
+            "save_id": save_id,
+            "name": os.path.basename(final_path),
+            "dir": os.path.dirname(final_path),
+        }
+
+    @target_app.post(f"{prefix}/save/chunk")
+    async def remote_save_chunk(request: Request, save_id: str = "", offset: int = 0):
+        _auth_check(request)
+        with save_sessions_lock:
+            sess = save_sessions.get(save_id)
+        if not sess:
+            raise HTTPException(404, "Сессия сохранения не найдена")
+        raw = await request.body()
+        if len(raw) > 64 * 1024 * 1024:
+            raise HTTPException(413, "Фрагмент записи слишком велик")
+
+        def _write():
+            with sess["lock"]:
+                fh = sess.get("fh")
+                if not fh or fh.closed:
+                    raise HTTPException(409, "Файл уже закрыт")
+                if offset != sess["written"]:
+                    fh.seek(offset)
+                fh.write(raw)
+                sess["written"] = max(sess["written"], offset + len(raw))
+                return sess["written"]
+
+        written = await asyncio.to_thread(_write)
+        return {"ok": True, "written_bytes": written}
+
+    @target_app.post(f"{prefix}/save/finish")
+    async def remote_save_finish(request: Request, save_id: str = ""):
+        _auth_check(request)
+        with save_sessions_lock:
+            sess = save_sessions.pop(save_id, None)
+        if not sess:
+            raise HTTPException(404, "Сессия сохранения не найдена")
+
+        def _finish():
+            with sess["lock"]:
+                fh = sess.get("fh")
+                if fh and not fh.closed:
+                    fh.flush()
+                    fh.close()
+                os.replace(sess["part_path"], sess["final_path"])
+                return sess["final_path"], sess["written"]
+
+        final_path, written = await asyncio.to_thread(_finish)
+        return {"ok": True, "path": final_path, "bytes": written}
+
+    @target_app.post(f"{prefix}/save/abort")
+    async def remote_save_abort(request: Request, save_id: str = ""):
+        _auth_check(request)
+        with save_sessions_lock:
+            sess = save_sessions.pop(save_id, None)
+        if not sess:
+            return {"ok": True}
+
+        def _abort():
+            with sess["lock"]:
+                fh = sess.get("fh")
+                if fh and not fh.closed:
+                    try:
+                        fh.close()
+                    except Exception:
+                        pass
+                try:
+                    if os.path.exists(sess["part_path"]):
+                        os.remove(sess["part_path"])
+                except OSError:
+                    pass
+
+        await asyncio.to_thread(_abort)
+        return {"ok": True}
 
     @target_app.post(f"{prefix}/input")
     async def remote_input_http(data: RemoteInputIn, request: Request):
@@ -830,6 +1232,8 @@ def register_remote_routes(
             return
         await websocket.accept()
         loop = asyncio.get_running_loop()
+        with local_ws_lock:
+            local_ws_clients[id(websocket)] = (websocket, loop)
         if on_ws_connect:
             try:
                 on_ws_connect(websocket, loop)
@@ -846,7 +1250,9 @@ def register_remote_routes(
                 if not isinstance(msg, dict):
                     continue
                 t = msg.get("t")
-                if t == "m":
+                if t == "rc_guard":
+                    _OWNER_GUARD.set_active(bool(msg.get("active")))
+                elif t == "m":
                     await asyncio.to_thread(handle_mouse_event, msg)
                 elif t == "k":
                     await asyncio.to_thread(handle_key_event, msg)
@@ -861,7 +1267,10 @@ def register_remote_routes(
         except Exception:
             pass
         finally:
+            _OWNER_GUARD.set_active(False)
             await asyncio.to_thread(release_all_inputs)
+            with local_ws_lock:
+                local_ws_clients.pop(id(websocket), None)
             if on_ws_disconnect:
                 try:
                     on_ws_disconnect(websocket)
@@ -1197,7 +1606,7 @@ def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
         allowed_origin = req_origin if req_origin == origin or req_origin.startswith("https://") or req_origin.startswith("http://127.0.0.1") or req_origin.startswith("http://localhost") else origin
         headers = {
             "Access-Control-Allow-Origin": allowed_origin,
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, X-Catty-Agent-Token",
             "Access-Control-Allow-Private-Network": "true",
             "Vary": "Origin",

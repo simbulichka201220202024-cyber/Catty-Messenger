@@ -383,7 +383,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
     <div class="catty-splash-title">Catty Messenger</div>
     <div class="catty-splash-bar"></div>
     <div class="catty-splash-status" id="catty-splash-status">Подготовка интерфейса...</div>
-    <div class="catty-splash-footer">v2.6.1 · Simbi4ot</div>
+    <div class="catty-splash-footer">v2.6.2 · Simbi4ot</div>
   </div>
 </div>
 
@@ -402,7 +402,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <p>Браузер ругается на безопасность?</p>
       <a href="/cert" download class="cert-btn">📥 Скачать сертификат</a>
       <div class="auth-version-row">
-        <span id="auth-version-label">v2.6.1</span>
+        <span id="auth-version-label">v2.6.2</span>
       </div>
     </div>
   </div>
@@ -662,7 +662,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <button class="key-btn" onclick="openKeyBackupModal('import')">📥 Восстановить</button>
     </div>
     <div class="key-actions" id="profile-version-row" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border-hairline);font-size:12px;color:var(--text-muted);flex-wrap:wrap">
-      <span id="profile-app-version-label">Версия: v2.6.1</span>
+      <span id="profile-app-version-label">Версия: v2.6.2</span>
       <div style="display:flex;align-items:center;gap:10px">
         <label class="profile-auto-row" title="Автоматически скачивать Catty.exe при выходе новой версии">
           <input type="checkbox" id="profile-auto-update-cb" onchange="toggleAutoUpdatePref(this.checked)">
@@ -1037,6 +1037,15 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
     <button type="button" class="rc-hud-btn" id="rc-fullscreen-btn" onclick="toggleCallFullscreen()">⛶ Полный экран</button>
   </div>
   <div id="rc-transfer-status" class="rc-transfer-status"></div>
+  <div id="rc-owner-busy-overlay" class="rc-owner-busy-overlay" onclick="event.stopPropagation()">
+    <div class="rc-owner-busy-badge">
+      <span class="rc-owner-busy-x" aria-hidden="true">✕</span>
+      <div class="rc-owner-busy-text">
+        <strong>Доступ временно заблокирован</strong>
+        <span>Владелец сам использует мышь или клавиатуру</span>
+      </div>
+    </div>
+  </div>
   <div class="call-info-top" id="call-info-top">
     <button id="call-min-btn" style="position:absolute;right:20px;top:-10px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.2);color:#fff;padding:12px;border-radius:50%;cursor:pointer;font-size:16px;transition:background .2s" onmouseover="this.style.background='rgba(0,0,0,.8)'" onmouseout="this.style.background='rgba(0,0,0,.5)'" onclick="event.stopPropagation();toggleMinimizeCall(true)">➖</button>
     <img class="call-avatar" id="call-avatar" src="">
@@ -1951,7 +1960,7 @@ window.CattyCallBridge = {
 };
 let currentCallType='video',pendingOffer=null,pendingCallType='video';
 let callTimerInterval=null,callSeconds=0,currentMicId=null,currentCamId=null,selectedSpeakerId=null;
-const ICE={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
+const ICE={iceServers:[{urls:["stun:stun.l.google.com:19302","stun:stun1.l.google.com:19302","stun:stun2.l.google.com:19302","stun:stun.cloudflare.com:3478"]}],iceCandidatePoolSize:4};
 let remoteAudioCtx=null,remoteGainNode=null,remoteAudioAttachedStream=null,remoteAudioStream=null,remoteMediaStream=null,remoteAudioTrackId=null;
 let remoteScreenAudioStream=null,remoteScreenAudioTrackId=null;
 let localAudioCtx=null,localMicGainNode=null,localMicMuteGain=null,localHighpassNode=null,localMicSource=null,localMicDest=null;
@@ -2368,7 +2377,7 @@ function compareSemVer(a, b){
 
 function getEffectiveAppVersion(){
   const cv = (typeof getClientAppVersion === 'function' ? getClientAppVersion() : '') || '';
-  const sv = window.CATTY_APP_VERSION || '2.6.1';
+  const sv = window.CATTY_APP_VERSION || '2.6.2';
   if(!cv) return sv;
   return compareSemVer(cv, sv) <= 0 ? cv : sv;
 }
@@ -2394,8 +2403,8 @@ function getMyCapabilities(){
 
 function getMyCompatSummary(){
   return {
-    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.6.1',
-    ui_version: window.CATTY_APP_VERSION || '2.6.1',
+    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.6.2',
+    ui_version: window.CATTY_APP_VERSION || '2.6.2',
     protocol_version: CATTY_PROTOCOL_VERSION,
     legacy: false,
     caps: getMyCapabilities()
@@ -3395,7 +3404,7 @@ function getClientAppVersion(){
     const saved=sessionStorage.getItem('catty_client_exe_version');
     if(saved) return saved;
   }catch(e){}
-  return window.CATTY_APP_VERSION || '2.6.1';
+  return window.CATTY_APP_VERSION || '2.6.2';
 }
 
 function updateAppVersionLabels(){
@@ -5602,13 +5611,16 @@ function connectWS(){
           if(pc && currentCallWith===d.from){
             try{
               auditActiveCallCompat(d.from, false);
+              if(d.call_type==='video' || (offerSdp && typeof offerSdp.sdp==='string' && offerSdp.sdp.includes('m=video'))){
+                remoteVideoActive=true;
+              }
               if(pc.signalingState!=='stable'){
                 await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
               }
               await pc.setRemoteDescription(offerSdp);
               const answer=await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", answer, "sig");
+              await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(pc.localDescription || answer), "sig");
               updateCallUIForType();
             }catch(e){console.warn("re-offer error:",e)}
           }else{
@@ -7570,37 +7582,61 @@ async function uploadAndSendFile(file,filename,compressVideo,targetChat,targetGr
     const origMime = procFile.type || file.type || (type==='videonote' ? 'video/webm' : (type==='audio' ? 'audio/webm' : 'application/octet-stream'));
     const origSize = procFile.size || file.size || 0;
 
-    const enc = await encryptFileToEncryptedBlob(procFile, (doneBytes, totalBytes) => {
-      if(totalBytes > 0){
-        card.update({ loaded: doneBytes, total: totalBytes, pct: Math.round((doneBytes / totalBytes) * 100), speedMBps: 0, etaSec: 0 });
-      }
-    });
-    if(typeof card.setTitle === 'function') card.setTitle(`${icon} ${safeName}`);
+    let descObj;
+    const useStreamingUpload = (origSize > 16 * 1024 * 1024) && (typeof encryptAndUploadFileStreaming === 'function');
+    if(useStreamingUpload){
+      if(typeof card.setTitle === 'function') card.setTitle(`${icon} ${safeName}`);
+      const enc = await encryptAndUploadFileStreaming(procFile, {
+        headers: authHeaders(),
+        uploadName: "blob.cenc",
+        chunkSize: 4194304,
+        netBatchBytes: 16 * 1024 * 1024,
+        onProgress: (p) => { card.update(p); },
+        onRegisterAbort: (fn) => { abortFn = fn; },
+      });
+      uploadedUrl = enc.url;
+      descObj = {
+        u: enc.url,
+        k: enc.keyB64,
+        n: enc.nonceB64,
+        cs: enc.chunkSize,
+        name: origName,
+        mime: origMime,
+        size: origSize,
+      };
+    }else{
+      const enc = await encryptFileToEncryptedBlob(procFile, (doneBytes, totalBytes) => {
+        if(totalBytes > 0){
+          card.update({ loaded: doneBytes, total: totalBytes, pct: Math.round((doneBytes / totalBytes) * 100), speedMBps: 0, etaSec: 0 });
+        }
+      });
+      if(typeof card.setTitle === 'function') card.setTitle(`${icon} ${safeName}`);
 
-    const fd=new FormData();
-    fd.append("file", enc.blob, "blob.cenc");
-    fd.append("compress", "false");
-    const d=await uploadWithProgress(fd,(p)=>{
-      card.update(p);
-    }, (fn)=>{ abortFn = fn; });
-    uploadedUrl = d.url;
+      const fd=new FormData();
+      fd.append("file", enc.blob, "blob.cenc");
+      fd.append("compress", "false");
+      const d=await uploadWithProgress(fd,(p)=>{
+        card.update(p);
+      }, (fn)=>{ abortFn = fn; });
+      uploadedUrl = d.url;
 
-    const descObj = {
-      u: d.url,
-      k: enc.keyB64,
-      n: enc.nonceB64,
-      cs: enc.chunkSize,
-      name: origName,
-      mime: origMime,
-      size: origSize,
-    };
+      descObj = {
+        u: d.url,
+        k: enc.keyB64,
+        n: enc.nonceB64,
+        cs: enc.chunkSize,
+        name: origName,
+        mime: origMime,
+        size: origSize,
+      };
+    }
     if(ws&&ws.readyState===1){
       await sendE2eeEnvelopeMessage({
         targetDm: grpId===null ? target : null,
         targetGroupId: grpId,
         realType: type,
         bodyObj: descObj,
-        rawUrls: [d.url],
+        rawUrls: [descObj.u],
         replyToId: snapReplyId,
         ttlSec: snapTtl,
       });
@@ -7672,8 +7708,124 @@ async function downloadFile(urlOrDesc, filename, opts = null){
   };
 
   const task = (async () => {
+    const startedAt = performance.now();
+    const expectedTotalFallback = (desc && desc.size) ? Number(desc.size) : 0;
+    const agent = (window.CattyRemote && window.CattyRemote.localAgent && window.CattyRemote.localAgent.available)
+      ? window.CattyRemote.localAgent
+      : null;
+    const isDangerousExt = /\.(exe|msi|bat|cmd|scr|ps1|vbs|com|jar|js|dll|hta|cpl|pif)$/i.test(finalName || '');
+
+    if(interactive && agent && typeof agent.pickSavePath === 'function'){
+      let picked = null;
+      try{
+        picked = await agent.pickSavePath(finalName, expectedTotalFallback);
+      }catch(_pickAgentErr){
+        picked = null;
+      }
+      if(picked && picked.cancelled){
+        restoreBtnSoon(null);
+        return;
+      }
+      if(picked && picked.save_id){
+        const saveId = picked.save_id;
+        setBtnState('⏳ Подготовка...', true);
+        const WRITE_BATCH_BYTES = 4 * 1024 * 1024;
+        let pendingParts = [];
+        let pendingLen = 0;
+        let diskOffset = 0;
+        const flushPendingToAgent = async () => {
+          if(pendingLen <= 0) return;
+          let payload;
+          if(pendingParts.length === 1){
+            payload = pendingParts[0];
+          }else{
+            payload = new Uint8Array(pendingLen);
+            let pos = 0;
+            for(const part of pendingParts){
+              payload.set(part, pos);
+              pos += part.byteLength;
+            }
+          }
+          pendingParts = [];
+          pendingLen = 0;
+          await agent.writeSaveChunk(saveId, diskOffset, payload);
+          diskOffset += payload.byteLength;
+        };
+        const queueChunkToAgent = async (chunk) => {
+          const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+          if(!u8 || u8.byteLength === 0) return;
+          if(u8.byteLength >= WRITE_BATCH_BYTES){
+            await flushPendingToAgent();
+            await agent.writeSaveChunk(saveId, diskOffset, u8);
+            diskOffset += u8.byteLength;
+            return;
+          }
+          pendingParts.push(u8);
+          pendingLen += u8.byteLength;
+          if(pendingLen >= WRITE_BATCH_BYTES){
+            await flushPendingToAgent();
+          }
+        };
+
+        try{
+          if(desc){
+            const srcUrl = mediaUrl(desc.u);
+            const res = (typeof fetchResumableStream === 'function')
+              ? await fetchResumableStream(srcUrl, authHeaders())
+              : await fetch(srcUrl, { headers: authHeaders() });
+            if(!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
+            const onProg = (loaded, total) => {
+              const effTotal = total > 0 ? total : expectedTotalFallback;
+              setBtnState(_formatDownloadProgressLabel(loaded, effTotal, startedAt), true);
+            };
+            await _decryptEncryptedStreamCore(res, desc.k, desc.n, desc.cs || 4194304, queueChunkToAgent, onProg);
+            await flushPendingToAgent();
+            await agent.finishSave(saveId);
+            restoreBtnSoon('✅ Сохранено');
+            return;
+          }
+
+          const dlUrl = mediaDownloadUrl(urlOrDesc);
+          const res = (typeof fetchResumableStream === 'function')
+            ? await fetchResumableStream(dlUrl, authHeaders())
+            : await fetch(dlUrl, { headers: authHeaders() });
+          if(!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
+          const total = Number(res.headers.get('Content-Length') || 0);
+          if(res.body && typeof res.body.getReader === 'function'){
+            const reader = res.body.getReader();
+            let loaded = 0;
+            let lastUi = 0;
+            while(true){
+              const step = await reader.read();
+              if(step.done) break;
+              if(step.value && step.value.byteLength > 0){
+                loaded += step.value.byteLength;
+                await queueChunkToAgent(step.value);
+                const now = performance.now();
+                if(now - lastUi >= 110){
+                  lastUi = now;
+                  setBtnState(_formatDownloadProgressLabel(loaded, total, startedAt), true);
+                }
+              }
+            }
+          }else{
+            const ab = await res.arrayBuffer();
+            setBtnState(_formatDownloadProgressLabel(ab.byteLength, ab.byteLength, startedAt), true);
+            await queueChunkToAgent(new Uint8Array(ab));
+          }
+          await flushPendingToAgent();
+          await agent.finishSave(saveId);
+          restoreBtnSoon('✅ Сохранено');
+          return;
+        }catch(agentSaveErr){
+          await agent.abortSave(saveId);
+          throw agentSaveErr;
+        }
+      }
+    }
+
     let fileHandle = null;
-    if(interactive && typeof window.showSaveFilePicker === 'function'){
+    if(interactive && !isDangerousExt && typeof window.showSaveFilePicker === 'function'){
       try{
         fileHandle = await window.showSaveFilePicker({ suggestedName: finalName });
       }catch(pickErr){
@@ -7685,13 +7837,14 @@ async function downloadFile(urlOrDesc, filename, opts = null){
       }
     }
 
-    const startedAt = performance.now();
-    const expectedTotalFallback = (desc && desc.size) ? Number(desc.size) : 0;
     setBtnState('⏳ Подготовка...', true);
 
     if(desc){
-      const res = await fetch(mediaUrl(desc.u), { headers: authHeaders() });
-      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const srcUrl = mediaUrl(desc.u);
+      const res = (typeof fetchResumableStream === 'function')
+        ? await fetchResumableStream(srcUrl, authHeaders())
+        : await fetch(srcUrl, { headers: authHeaders() });
+      if(!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
       const onProg = (loaded, total) => {
         const effTotal = total > 0 ? total : expectedTotalFallback;
         setBtnState(_formatDownloadProgressLabel(loaded, effTotal, startedAt), true);
@@ -7738,8 +7891,10 @@ async function downloadFile(urlOrDesc, filename, opts = null){
 
     const dlUrl = mediaDownloadUrl(urlOrDesc);
     if(fileHandle){
-      const res = await fetch(dlUrl, { headers: authHeaders() });
-      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = (typeof fetchResumableStream === 'function')
+        ? await fetchResumableStream(dlUrl, authHeaders())
+        : await fetch(dlUrl, { headers: authHeaders() });
+      if(!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
       const writable = await fileHandle.createWritable();
       try{
         if(res.body && typeof res.body.getReader === 'function'){
@@ -9149,9 +9304,13 @@ function attachPcHandlers(peerConnection){
   remoteScreenAudioStream=null;
   remoteScreenAudioTrackId=null;
   remoteVideoActive=true;
+  let iceRestartAttempts=0;
+  let failedCheckTimer=null;
   const rv=$("remote-video");
   rv.srcObject=null;
   rv.muted=true;
+  rv.style.opacity="0";
+  rv.style.pointerEvents="none";
   const audioEl=$("remote-audio-player");
   if(audioEl){
     audioEl.srcObject=null;
@@ -9166,22 +9325,36 @@ function attachPcHandlers(peerConnection){
 
   const refreshRemoteVideoDisplay=()=>{
     const allTracks=remoteMediaStream ? remoteMediaStream.getVideoTracks().filter(t=>t.readyState==='live') : [];
-    const liveTracks=allTracks.filter(t=>!t.muted);
+    const hasDecodedFrame = rv.readyState >= 2 && rv.videoWidth > 0;
+    const liveTracks=allTracks.filter(t=>!t.muted || hasDecodedFrame);
     const hasLiveVideo=remoteVideoActive && liveTracks.length>0;
     if(allTracks.length>0 && rv.srcObject!==remoteMediaStream){
       rv.srcObject=remoteMediaStream;
     }
-    if(hasLiveVideo){
+    if(allTracks.length>0){
       rv.style.display="block";
-      $("call-avatar").style.display="none";
+      if(hasLiveVideo){
+        rv.style.opacity="1";
+        rv.style.pointerEvents="auto";
+        $("call-avatar").style.display="none";
+      }else{
+        rv.style.opacity="0";
+        rv.style.pointerEvents="none";
+        $("call-avatar").style.display="block";
+      }
       rv.play().catch(()=>{});
     }else{
       rv.style.display="none";
-      if(allTracks.length===0 && rv.srcObject) rv.srcObject=null;
+      rv.style.opacity="0";
+      rv.style.pointerEvents="auto";
+      if(rv.srcObject) rv.srcObject=null;
       $("call-avatar").style.display="block";
     }
     window.CattyRemote?.updateHuds();
   };
+  rv.onloadeddata=refreshRemoteVideoDisplay;
+  rv.onplaying=refreshRemoteVideoDisplay;
+  rv.onresize=refreshRemoteVideoDisplay;
   refreshRemoteVideoDisplayFn=refreshRemoteVideoDisplay;
 
   peerConnection.ondatachannel=ev=>{
@@ -9272,16 +9445,36 @@ function attachPcHandlers(peerConnection){
   peerConnection.onconnectionstatechange=()=>{
     const s=peerConnection.connectionState;
     if(s==='connected'){
+      iceRestartAttempts=0;
+      if(failedCheckTimer){ clearTimeout(failedCheckTimer); failedCheckTimer=null; }
       clearTimeout(callTimeoutHandle);callTimeoutHandle=null;startCallTimer();
       auditActiveCallCompat(currentCallWith, false);
       startActiveCallCompatProbe(currentCallWith, false);
     }
     else if(s==='failed'){
-      setTimeout(()=>{
-        if(peerConnection===pc&&peerConnection.connectionState==='failed'){
-          showCustomAlert("Ошибка", "Соединение потеряно");endCall(true);
+      if(failedCheckTimer) clearTimeout(failedCheckTimer);
+      if(iceRestartAttempts < 2){
+        iceRestartAttempts++;
+        try{ if(typeof peerConnection.restartIce==='function') peerConnection.restartIce(); }catch(_e){}
+        if(peerConnection===pc && currentCallWith && peerConnection.signalingState==='stable'){
+          peerConnection.createOffer({ iceRestart: true }).then(async (offer)=>{
+            if(peerConnection!==pc || !currentCallWith) return;
+            await peerConnection.setLocalDescription(offer);
+            await sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:currentCallType,compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(peerConnection.localDescription || offer), "sig").catch(()=>{});
+          }).catch(()=>{});
         }
-      },2000);
+        failedCheckTimer=setTimeout(()=>{
+          if(peerConnection===pc&&peerConnection.connectionState==='failed'){
+            showCustomAlert("Ошибка", "Соединение потеряно");endCall(true);
+          }
+        },7000);
+      }else{
+        failedCheckTimer=setTimeout(()=>{
+          if(peerConnection===pc&&peerConnection.connectionState==='failed'){
+            showCustomAlert("Ошибка", "Соединение потеряно");endCall(true);
+          }
+        },2500);
+      }
     }
   };
 }
@@ -9649,9 +9842,15 @@ function updateCallUIForType(){
   const rv=$("remote-video"),lv=$("local-video"),ca=$("call-avatar");
   const hasLocalVideo = isScreenSharing || (!isCamOff && Boolean(localVideoStream && localVideoStream.getVideoTracks().length > 0));
   lv.style.display = hasLocalVideo ? "block" : "none";
-  const hasRemoteVideo = remoteVideoActive && remoteMediaStream && remoteMediaStream.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted);
-  rv.style.display=hasRemoteVideo?"block":"none";
-  ca.style.display=hasRemoteVideo?"none":"block";
+  if(typeof refreshRemoteVideoDisplayFn==='function'){
+    refreshRemoteVideoDisplayFn();
+  }else{
+    const hasRemoteVideo = remoteVideoActive && remoteMediaStream && remoteMediaStream.getVideoTracks().some(t=>t.readyState==='live'&&(!t.muted || (rv.readyState>=2 && rv.videoWidth>0)));
+    rv.style.display=hasRemoteVideo?"block":"none";
+    rv.style.opacity=hasRemoteVideo?"1":"0";
+    rv.style.pointerEvents=hasRemoteVideo?"auto":"none";
+    ca.style.display=hasRemoteVideo?"none":"block";
+  }
 
   const cb=$("cam-btn");
   if(cb){
@@ -9697,9 +9896,12 @@ async function toggleCam(){
       }else{
         const added=pc.addTrack(vt, localVideoStream);
         pcVideoSenders.set(pc, added);
+        if(pc.signalingState!=='stable'){
+          await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
+        }
         const offer=await pc.createOffer();
         await pc.setLocalDescription(offer);
-        sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:'video'}, "e2ee_sdp", offer, "sig").catch(()=>{});
+        sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:'video',compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(pc.localDescription || offer), "sig").catch(()=>{});
       }
       currentCallType='video';
       isCamOff=false;
@@ -9874,14 +10076,19 @@ function endCall(sendSignal=true){
   $("call-modal").style.display="none";
   $("call-modal").classList.remove("minimized");
   $("call-modal").classList.remove("rc-controlling");
+  $("call-modal").classList.remove("rc-owner-busy");
   $("call-modal").classList.remove("is-fullscreen");
+  if($("rc-owner-busy-overlay")) $("rc-owner-busy-overlay").style.display="none";
   $("incoming-call-modal").style.display="none";
   $("call-chat-overlay").classList.remove("active");
   const lv=$("local-video"),rv=$("remote-video");
   if(lv.srcObject)lv.srcObject=null;
+  rv.onloadeddata=null;rv.onplaying=null;rv.onresize=null;
   if(rv.srcObject)rv.srcObject=null;
   lv.style.transform="scaleX(-1)";
   rv.style.display="none";
+  rv.style.opacity="0";
+  rv.style.pointerEvents="auto";
   $("call-avatar").style.display="block";
   $("stats-overlay").classList.remove("active");
   if(IS_CALL_WINDOW) _closeOrHideCallWindowAfterHangup();
@@ -10199,18 +10406,31 @@ async function connectToGroupPeer(peer, createOfferNow){
     const refreshTileVideo=()=>{
       const allow=groupPeerVideoActive.get(peer)!==false;
       const allVid=stream.getVideoTracks().filter(t=>t.readyState==='live');
-      const hv=allow && allVid.some(t=>!t.muted);
+      const hasDecodedFrame = vid.readyState >= 2 && vid.videoWidth > 0;
+      const hv=allow && allVid.some(t=>!t.muted || hasDecodedFrame);
       if(allVid.length>0 && vid.srcObject!==stream) vid.srcObject=stream;
-      if(hv){
+      if(allVid.length>0){
         vid.style.display="block";
-        av.style.display="none";
+        if(hv){
+          vid.style.opacity="1";
+          vid.style.pointerEvents="auto";
+          av.style.display="none";
+        }else{
+          vid.style.opacity="0";
+          vid.style.pointerEvents="none";
+          av.style.display="block";
+        }
         vid.play().catch(()=>{});
       }else{
         vid.style.display="none";
-        if(allVid.length===0 && vid.srcObject) vid.srcObject=null;
+        vid.style.opacity="0";
+        if(vid.srcObject) vid.srcObject=null;
         av.style.display="block";
       }
     };
+    vid.onloadeddata=refreshTileVideo;
+    vid.onplaying=refreshTileVideo;
+    vid.onresize=refreshTileVideo;
     groupPeerRefreshFns.set(peer, refreshTileVideo);
 
     if(ev.track && ev.track.kind==='audio'){
@@ -10275,6 +10495,7 @@ async function connectToGroupPeer(peer, createOfferNow){
     }
     else if(gpc.connectionState==='failed'){
       if(st) st.textContent="Переподключение...";
+      try{ if(typeof gpc.restartIce==='function') gpc.restartIce(); }catch(_e){}
     }
   };
 
@@ -10750,11 +10971,14 @@ async function _handleForwardedCallWsEvent(d){
       if(pc && currentCallWith===d.from && d.sdp){
         try{
           auditActiveCallCompat(d.from, false);
+          if(d.call_type==='video' || (typeof d.sdp.sdp==='string' && d.sdp.sdp.includes('m=video'))){
+            remoteVideoActive=true;
+          }
           if(pc.signalingState!=='stable') await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
           await pc.setRemoteDescription(d.sdp);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", answer, "sig");
+          await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(pc.localDescription || answer), "sig");
           updateCallUIForType();
         }catch(e){}
       }
@@ -11002,6 +11226,16 @@ if(_callBc){
       }
       if(msg.type === 'call_win_ended' || msg.type === 'call_win_closed'){
         _resetExternalCallState();
+        try{
+          requestAnimationFrame(()=>{
+            const appEl=$("app");
+            if(appEl){
+              appEl.style.transform='translateZ(0)';
+              requestAnimationFrame(()=>{ appEl.style.transform=''; });
+            }
+            window.dispatchEvent(new Event('resize'));
+          });
+        }catch(_e){}
         return;
       }
       if(msg.type === 'call_alert' && msg.title){
@@ -11111,15 +11345,6 @@ if(_callBc){
     }catch(e){}
     ws = _bridgeWsShim;
     _callBc.postMessage({ type: 'call_win_ready' });
-    if(!(typeof _isHostLocalClient === 'function' && _isHostLocalClient())){
-      setInterval(()=>{
-        if(!(pc || currentCallWith || groupCallId !== null)) return;
-        _missedHeartbeatCount++;
-        if(_missedHeartbeatCount >= 4){
-          window.onHostMainShuttingDown();
-        }
-      }, 2000);
-    }
   }
 }
 

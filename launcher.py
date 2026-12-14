@@ -595,8 +595,10 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
 
     ok = security.generate_ssl_certs()
     cert_path = os.path.join(db.APP_DATA, "cert.pem")
+    fullchain_path = os.path.join(db.APP_DATA, "fullchain.pem")
+    ssl_cert_path = fullchain_path if os.path.isfile(fullchain_path) else cert_path
     key_path = os.path.join(db.APP_DATA, "key.pem")
-    if not ok or not (os.path.exists(cert_path) and os.path.exists(key_path)):
+    if not ok or not (os.path.exists(ssl_cert_path) and os.path.exists(key_path)):
         _native_alert("error", "Ошибка", "Не удалось создать SSL-сертификаты. Смотри консоль.")
         return
 
@@ -611,7 +613,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
         )
         cfg_https = uvicorn.Config(
             fastapi_app, host="0.0.0.0", port=https_port,
-            ssl_keyfile=key_path, ssl_certfile=cert_path,
+            ssl_keyfile=key_path, ssl_certfile=ssl_cert_path,
             log_level="error", log_config=None, ws_max_size=16 * 1024 * 1024,
         )
         srv_http = uvicorn.Server(cfg_http)
@@ -644,7 +646,13 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
 
     if os.name == "nt":
         _wv2_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
-        for _flag in ("--disable-features=CalculateNativeWinOcclusion", "--log-level=3"):
+        for _flag in (
+            "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+            "--log-level=3",
+        ):
             if _flag not in _wv2_args:
                 _wv2_args = f"{_wv2_args} {_flag}".strip()
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = _wv2_args
@@ -1207,7 +1215,17 @@ def _install_host_cert_windows(host: str, port: int) -> tuple[bool, str]:
         pinned_sha, _ = _verify_host_cert_tofu(host, port)
         if pinned_sha == "REJECTED":
             return False, "Установка сертификата отменена пользователем из-за несовпадения отпечатка."
-        data = _pinned_https_get(f"https://{host}:{port}/cert", expected_sha256=pinned_sha, timeout=4.0)
+        data = b""
+        is_root_ca = False
+        try:
+            ca_data = _pinned_https_get(f"https://{host}:{port}/cert/ca", expected_sha256=pinned_sha, timeout=4.0)
+            if ca_data and b"CERTIFICATE" in ca_data:
+                data = ca_data
+                is_root_ca = True
+        except Exception:
+            data = b""
+        if not data:
+            data = _pinned_https_get(f"https://{host}:{port}/cert", expected_sha256=pinned_sha, timeout=4.0)
         if not data or b"CERTIFICATE" not in data:
             return False, "Не удалось получить корректный сертификат с Хоста."
         if pinned_sha:
@@ -1216,7 +1234,13 @@ def _install_host_cert_windows(host: str, port: int) -> tuple[bool, str]:
             cert_obj = x509.load_pem_x509_certificate(data)
             pem_sha = hashlib.sha256(cert_obj.public_bytes(serialization.Encoding.DER)).hexdigest().upper()
             if pem_sha != pinned_sha:
-                return False, "Отпечаток скачанного сертификата не совпал с сертификатом TLS-соединения."
+                leaf_der = security.fetch_peer_cert_der(host, port, timeout=2.5)
+                leaf_pem = (
+                    x509.load_der_x509_certificate(leaf_der).public_bytes(serialization.Encoding.PEM)
+                    if leaf_der else b""
+                )
+                if not (is_root_ca and leaf_pem and security.verify_leaf_signed_by_ca(leaf_pem, data)):
+                    return False, "Отпечаток скачанного сертификата не совпал с сертификатом TLS-соединения."
         with open(tmp_crt, "wb") as f:
             f.write(data)
         if os.name == "nt":
@@ -1715,7 +1739,10 @@ def start_client(root, remember_choice: bool = False, preset_ip: str = "", auto_
         args.extend([
             f"--unsafely-treat-insecure-origin-as-secure={origin}",
             "--use-fake-ui-for-media-stream",
-            "--disable-features=CalculateNativeWinOcclusion",
+            "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
             "--disable-popup-blocking",
         ])
         subprocess.Popen(args)

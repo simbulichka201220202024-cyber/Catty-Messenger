@@ -195,18 +195,40 @@ def _collect_local_ipv4s() -> list[str]:
     return ips
 
 
-def _cert_matches_expected_ips(cert_path: str, expected_ips: list[str]) -> bool:
+def _cert_matches_expected_ips(cert_path: str, expected_ips: list[str], ca_cert_path: str = "", fullchain_path: str = "") -> bool:
     try:
+        import datetime as dt
         from cryptography import x509
+
+        if ca_cert_path and not os.path.exists(ca_cert_path):
+            return False
+        if fullchain_path and not os.path.exists(fullchain_path):
+            return False
 
         with open(cert_path, "rb") as f:
             cert = x509.load_pem_x509_certificate(f.read())
+
+        now = dt.datetime.now(dt.timezone.utc)
+        exp = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
+        if exp <= now + dt.timedelta(days=14):
+            return False
+
         try:
             bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
-            if not bc.ca:
+            if bc.ca:
                 return False
         except x509.ExtensionNotFound:
             return False
+
+        if ca_cert_path:
+            with open(ca_cert_path, "rb") as cf:
+                ca_cert = x509.load_pem_x509_certificate(cf.read())
+            ca_exp = getattr(ca_cert, "not_valid_after_utc", None) or ca_cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
+            if ca_exp <= now + dt.timedelta(days=30):
+                return False
+            if cert.issuer != ca_cert.subject:
+                return False
+
         try:
             san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
             cert_ips = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
@@ -217,12 +239,82 @@ def _cert_matches_expected_ips(cert_path: str, expected_ips: list[str]) -> bool:
         return False
 
 
+def _load_or_create_root_ca(ca_cert_path: str, ca_key_path: str):
+    import datetime as dt
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
+    if os.path.exists(ca_cert_path) and os.path.exists(ca_key_path):
+        try:
+            with open(ca_key_path, "rb") as kf:
+                ca_key = serialization.load_pem_private_key(kf.read(), password=None)
+            with open(ca_cert_path, "rb") as cf:
+                ca_cert = x509.load_pem_x509_certificate(cf.read())
+            ca_bc = ca_cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+            ca_exp = getattr(ca_cert, "not_valid_after_utc", None) or ca_cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
+            if ca_bc.ca and ca_exp > now + dt.timedelta(days=30):
+                return ca_key, ca_cert
+        except Exception:
+            pass
+
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Simbi4ot Catty Messenger"),
+        x509.NameAttribute(NameOID.COMMON_NAME, "Catty Messenger Local Root CA"),
+    ])
+    ski = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=False,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(ski, critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    with open(ca_key_path, "wb") as kf:
+        kf.write(
+            ca_key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+    with open(ca_cert_path, "wb") as cf:
+        cf.write(ca_cert.public_bytes(serialization.Encoding.PEM))
+    return ca_key, ca_cert
+
+
 def generate_ssl_certs() -> bool:
     cert_path = os.path.join(db.APP_DATA, "cert.pem")
     key_path = os.path.join(db.APP_DATA, "key.pem")
+    ca_cert_path = os.path.join(db.APP_DATA, "ca_cert.pem")
+    ca_key_path = os.path.join(db.APP_DATA, "ca_key.pem")
+    fullchain_path = os.path.join(db.APP_DATA, "fullchain.pem")
     expected_ips = _collect_local_ipv4s()
     if os.path.exists(key_path) and os.path.exists(cert_path):
-        if _cert_matches_expected_ips(cert_path, expected_ips):
+        if _cert_matches_expected_ips(cert_path, expected_ips, ca_cert_path=ca_cert_path, fullchain_path=fullchain_path):
             return True
     try:
         import datetime as dt
@@ -230,6 +322,8 @@ def generate_ssl_certs() -> bool:
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+        ca_key, ca_cert = _load_or_create_root_ca(ca_cert_path, ca_key_path)
 
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         with open(key_path, "wb") as f:
@@ -240,7 +334,7 @@ def generate_ssl_certs() -> bool:
                     encryption_algorithm=serialization.NoEncryption(),
                 )
             )
-        name = x509.Name([
+        leaf_name = x509.Name([
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Simbi4ot Catty Messenger"),
             x509.NameAttribute(NameOID.COMMON_NAME, "Catty Messenger Local"),
         ])
@@ -251,15 +345,16 @@ def generate_ssl_certs() -> bool:
             except ValueError:
                 pass
         now = dt.datetime.now(dt.timezone.utc)
+        ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
         cert = (
             x509.CertificateBuilder()
-            .subject_name(name)
-            .issuer_name(name)
+            .subject_name(leaf_name)
+            .issuer_name(ca_cert.subject)
             .public_key(key.public_key())
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - dt.timedelta(days=1))
             .not_valid_after(now + dt.timedelta(days=825))
-            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(
                 x509.KeyUsage(
                     digital_signature=True,
@@ -267,7 +362,7 @@ def generate_ssl_certs() -> bool:
                     key_encipherment=True,
                     data_encipherment=False,
                     key_agreement=False,
-                    key_cert_sign=True,
+                    key_cert_sign=False,
                     crl_sign=False,
                     encipher_only=False,
                     decipher_only=False,
@@ -276,13 +371,42 @@ def generate_ssl_certs() -> bool:
             )
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
             .add_extension(x509.SubjectAlternativeName(san_entries), critical=False)
-            .sign(key, hashes.SHA256())
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False)
+            .sign(ca_key, hashes.SHA256())
         )
+        leaf_pem = cert.public_bytes(serialization.Encoding.PEM)
+        ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
         with open(cert_path, "wb") as f:
-            f.write(cert.public_bytes(serialization.Encoding.PEM))
+            f.write(leaf_pem)
+        with open(fullchain_path, "wb") as f:
+            f.write(leaf_pem.rstrip() + b"\n" + ca_pem)
         return True
     except Exception as e:
         print(f"SSL Error: {e}")
+        return False
+
+
+def verify_leaf_signed_by_ca(leaf_pem: bytes, ca_pem: bytes) -> bool:
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        leaf = x509.load_pem_x509_certificate(leaf_pem)
+        ca = x509.load_pem_x509_certificate(ca_pem)
+        if leaf.issuer != ca.subject:
+            return False
+        bc = ca.extensions.get_extension_for_class(x509.BasicConstraints).value
+        if not bc.ca:
+            return False
+        ca.public_key().verify(
+            leaf.signature,
+            leaf.tbs_certificate_bytes,
+            padding.PKCS1v15(),
+            leaf.signature_hash_algorithm,
+        )
+        return True
+    except Exception:
         return False
 
 

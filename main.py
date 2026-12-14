@@ -60,7 +60,7 @@ remote_desktop.register_remote_routes(
 @app.middleware("http")
 async def ip_ban_and_security_middleware(request: Request, call_next):
     ip = security._get_client_ip(request)
-    if ip and request.url.path != "/cert":
+    if ip and request.url.path not in ("/cert", "/cert/ca", "/cert/leaf"):
         if await config.run_db(db.is_ip_banned, ip):
             resp_ban = Response(content="Твой IP-адрес забанен", status_code=403)
             security.apply_security_headers(resp_ban)

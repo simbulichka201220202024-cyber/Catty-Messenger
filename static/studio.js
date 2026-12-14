@@ -340,7 +340,7 @@ const CATTY_EMOJIS = [
 let _emojiMapCache = null;
 let _appleSheetChecked = false;
 let _appleSheetFailed = false;
-const _UNICODE_EMOJI_RE = /(?:[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]|[\u2300-\u23FF]|[\u2B00-\u2BFF]|\uFE0F|\u200D)/;
+const _UNICODE_EMOJI_RE = /(?:[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]|[\u2300-\u23FF]|[\u25AA-\u25FF]|[\u2B00-\u2BFF]|[\u00A9\u00AE\u203C\u2049\u20E3\u2122\u2139\u2194-\u21AA\u3030\u303D\u3297\u3299]|\uFE0F|\u200D)/;
 
 function _getAppleEmojiPack() {
   return typeof window !== "undefined" ? (window["CATTY_APPLE_EMOJI"] || null) : null;
@@ -356,16 +356,30 @@ function _getAppleSheetUrl(pack) {
 function _ensureAppleSheetLoaded(pack) {
   if (_appleSheetChecked || typeof Image === "undefined" || typeof document === "undefined") return;
   _appleSheetChecked = true;
+  const sheetUrl = _getAppleSheetUrl(pack);
+  try {
+    document.documentElement.style.setProperty("--catty-emoji-sheet", `url("${sheetUrl}")`);
+  } catch (_e) {}
   const img = new Image();
   img.onload = () => {
     _appleSheetFailed = false;
     document.documentElement.classList.remove("catty-emoji-fallback");
+    if (typeof img.decode === "function") {
+      img.decode().catch(() => {});
+    }
   };
   img.onerror = () => {
     _appleSheetFailed = true;
     document.documentElement.classList.add("catty-emoji-fallback");
   };
-  img.src = _getAppleSheetUrl(pack);
+  img.src = sheetUrl;
+}
+
+if (typeof document !== "undefined") {
+  try {
+    const _initPack = _getAppleEmojiPack();
+    if (_initPack) _ensureAppleSheetLoaded(_initPack);
+  } catch (_e) {}
 }
 
 function _getAppleEmojiMap() {
@@ -385,7 +399,7 @@ function _getAppleEmojiMap() {
   return map;
 }
 
-function createAppleEmojiNode(emojiChar, sizePx = 20) {
+function createAppleEmojiNode(emojiChar, sizePx = 20, omitInnerText = false) {
   const map = _getAppleEmojiMap();
   const pack = _getAppleEmojiPack();
   const row = map.get(emojiChar) || map.get(emojiChar.replace(/\uFE0F/g, ""));
@@ -402,10 +416,11 @@ function createAppleEmojiNode(emojiChar, sizePx = 20) {
   span.setAttribute("role", "img");
   span.setAttribute("aria-label", emojiChar);
   span.dataset.emoji = emojiChar;
-  span.textContent = emojiChar;
+  if (!omitInnerText) {
+    span.textContent = emojiChar;
+  }
   span.style.width = `${sizePx}px`;
   span.style.height = `${sizePx}px`;
-  span.style.backgroundImage = `url("${_getAppleSheetUrl(pack)}")`;
   span.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
   span.style.backgroundPosition = `${xPct.toFixed(4)}% ${yPct.toFixed(4)}%`;
   return span;

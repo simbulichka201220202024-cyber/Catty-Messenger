@@ -1158,13 +1158,14 @@ html:not(.catty-boot-settling) .hdr-mini-btn[data-tip]:not(.tip-suppressed):hove
   flex: 1;
   min-width: 0;
   min-height: 36px;
-  padding: 8px 6px;
+  padding: 7px 6px;
   border: none;
   background: transparent;
   color: var(--text-primary);
   outline: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 21px;
   max-height: 120px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -1184,7 +1185,8 @@ html:not(.catty-boot-settling) .hdr-mini-btn[data-tip]:not(.tip-suppressed):hove
 #msg-input .catty-apple-emoji {
   width: 19px;
   height: 19px;
-  vertical-align: -0.24em;
+  vertical-align: -4px;
+  margin: 0 1px;
   pointer-events: none;
   user-select: none;
 }
@@ -1410,6 +1412,7 @@ html:not(.catty-boot-settling) .hdr-mini-btn[data-tip]:not(.tip-suppressed):hove
 .catty-apple-emoji {
   display: inline-block;
   vertical-align: -0.22em;
+  background-image: var(--catty-emoji-sheet, url("/static/emoji/sheet_apple_64.webp"));
   background-repeat: no-repeat;
   color: transparent !important;
   font-size: 0 !important;
@@ -1426,6 +1429,10 @@ html.catty-emoji-fallback .catty-apple-emoji {
   height: auto !important;
   line-height: inherit !important;
   vertical-align: baseline !important;
+}
+
+html.catty-emoji-fallback .catty-apple-emoji:empty::before {
+  content: attr(data-emoji);
 }
 
 .msg.msg-jumbo-only {
@@ -3974,6 +3981,78 @@ kbd.catty-kbd {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
+.rc-owner-busy-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 315;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(127, 29, 29, 0.14);
+  border: 4px solid rgba(239, 68, 68, 0.88);
+  box-shadow: inset 0 0 44px rgba(239, 68, 68, 0.42);
+  cursor: not-allowed !important;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.rc-owner-busy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: rgba(24, 10, 14, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  color: #fee2e2;
+  pointer-events: none;
+}
+
+.rc-owner-busy-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.65);
+  flex-shrink: 0;
+}
+
+.rc-owner-busy-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.rc-owner-busy-text strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #fecaca;
+}
+
+.rc-owner-busy-text span {
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+#remote-video.rc-owner-busy {
+  cursor: not-allowed !important;
+}
+
+#call-modal.rc-owner-busy #rc-toggle-ctrl-btn {
+  background: rgba(220, 38, 38, 0.9);
+  border-color: rgba(252, 165, 165, 0.75);
+  color: #ffffff;
+}
+
 /* Keep bottom bar unobtrusive while controlling remote Windows desktop so Taskbar stays clickable */
 #call-modal.rc-controlling .call-bottom-bar {
   bottom: 10px;
@@ -3992,7 +4071,8 @@ kbd.catty-kbd {
 }
 
 #call-modal.minimized .rc-hud-bar,
-#call-modal.minimized .rc-transfer-status {
+#call-modal.minimized .rc-transfer-status,
+#call-modal.minimized .rc-owner-busy-overlay {
   display: none !important;
 }
 

@@ -80,12 +80,25 @@
               try { this.ws.send(JSON.stringify({ t: 'ping' })); } catch (_e) {}
             }
           }, 10000);
+          try {
+            this.sendWs({ t: 'rc_guard', active: Boolean(isLocalSharing() && state.sharerAllowInput) });
+          } catch (_e) {}
         };
         sock.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
             if (!msg || typeof msg !== 'object') return;
-            if (msg.t === 'popup_action') {
+            if (msg.t === 'owner_busy') {
+              const busy = Boolean(msg.busy);
+              state.sharerOwnerBusy = busy;
+              if (isLocalSharing() && state.sharerAllowInput) {
+                sendPeerSignal({
+                  t: 'rc_owner_busy',
+                  busy,
+                  duration_ms: Number(msg.duration_ms || 0)
+                });
+              }
+            } else if (msg.t === 'popup_action') {
               try { window.focus(); } catch (_e) {}
               if (window.isAppLocked) return;
               if (msg.act === 'accept_call' && typeof window.acceptCall === 'function') {
@@ -222,6 +235,45 @@
       } catch (_e) {
         return false;
       }
+    },
+
+    async pickSavePath(suggestedName, totalSize = 0) {
+      if (!agentCfg) return null;
+      const res = await this.req('/save/pick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          suggested_name: String(suggestedName || 'file.bin'),
+          total_size: Number(totalSize || 0)
+        })
+      });
+      return await res.json();
+    },
+
+    async writeSaveChunk(saveId, offset, uint8OrBuffer) {
+      if (!agentCfg) throw new Error('Локальный агент недоступен');
+      const res = await this.req(
+        `/save/chunk?save_id=${encodeURIComponent(saveId)}&offset=${Number(offset || 0)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: uint8OrBuffer
+        }
+      );
+      return await res.json();
+    },
+
+    async finishSave(saveId) {
+      if (!agentCfg) throw new Error('Локальный агент недоступен');
+      const res = await this.req(`/save/finish?save_id=${encodeURIComponent(saveId)}`, { method: 'POST' });
+      return await res.json();
+    },
+
+    async abortSave(saveId) {
+      if (!agentCfg || !saveId) return;
+      try {
+        await this.req(`/save/abort?save_id=${encodeURIComponent(saveId)}`, { method: 'POST' });
+      } catch (_e) {}
     }
   };
 
@@ -238,6 +290,7 @@
     sharerAudio: false,
     sharerAllowInput: false,
     sharerAllowClipboard: false,
+    sharerOwnerBusy: false,
     pendingReqPeer: null,
     hostHudCollapsed: false,
     viewerHudCollapsed: false,
@@ -246,6 +299,8 @@
     peerSharingScreen: false,
     peerAllowInput: false,
     peerAllowClipboard: false,
+    peerOwnerBusy: false,
+    peerOwnerBusyTimer: null,
     viewerCapturingInput: false,
 
     lastMouseSentAt: 0,
@@ -344,13 +399,34 @@
     }
   }
 
+  function syncOwnerGuard() {
+    localAgent.sendWs({ t: 'rc_guard', active: Boolean(isLocalSharing() && state.sharerAllowInput) });
+  }
+
+  function setPeerOwnerBusy(busy, durationMs = 2800) {
+    clearTimeout(state.peerOwnerBusyTimer);
+    state.peerOwnerBusyTimer = null;
+    state.peerOwnerBusy = Boolean(busy);
+    if (state.peerOwnerBusy) {
+      const waitMs = Math.max(800, Math.min(8000, Number(durationMs || 2800) + 450));
+      state.peerOwnerBusyTimer = setTimeout(() => {
+        state.peerOwnerBusy = false;
+        state.peerOwnerBusyTimer = null;
+        updateHuds();
+      }, waitMs);
+    }
+    updateHuds();
+  }
+
   function broadcastShareState() {
     const active = isLocalSharing();
+    syncOwnerGuard();
     sendPeerSignal({
       t: 'rc_share_state',
       sharing: active,
       allowInput: active && state.sharerAllowInput,
       allowClipboard: active && state.sharerAllowClipboard,
+      ownerBusy: Boolean(active && state.sharerAllowInput && state.sharerOwnerBusy),
       hasAgent: localAgent.available
     });
     updateHuds();
@@ -417,8 +493,10 @@
       }
       if (ctrlBtn) {
         ctrlBtn.style.display = state.peerAllowInput ? 'inline-flex' : 'none';
-        ctrlBtn.classList.toggle('active', state.viewerCapturingInput);
-        ctrlBtn.textContent = state.viewerCapturingInput ? '🖱️ Управление: ВКЛ (пауза)' : '🖱️ Управление: пауза';
+        ctrlBtn.classList.toggle('active', state.viewerCapturingInput && !state.peerOwnerBusy);
+        ctrlBtn.textContent = state.peerOwnerBusy
+          ? '❌ Владелец управляет ПК'
+          : (state.viewerCapturingInput ? '🖱️ Управление: ВКЛ (пауза)' : '🖱️ Управление: пауза');
       }
       if (pasteBtn) {
         pasteBtn.style.display = state.peerAllowClipboard ? 'inline-flex' : 'none';
@@ -430,12 +508,22 @@
 
     if (!state.peerAllowInput || !showViewerHud) {
       state.viewerCapturingInput = false;
+      state.peerOwnerBusy = false;
+      clearTimeout(state.peerOwnerBusyTimer);
+      state.peerOwnerBusyTimer = null;
+    }
+    const ownerBusyVisible = Boolean(showViewerHud && state.peerAllowInput && state.peerOwnerBusy);
+    const busyOverlay = $id('rc-owner-busy-overlay');
+    if (busyOverlay) {
+      busyOverlay.style.display = ownerBusyVisible ? 'flex' : 'none';
     }
     if (modal) {
       modal.classList.toggle('rc-controlling', Boolean(showViewerHud && state.viewerCapturingInput));
+      modal.classList.toggle('rc-owner-busy', ownerBusyVisible);
     }
     if (rv) {
-      rv.classList.toggle('rc-interactive', Boolean(showViewerHud && state.viewerCapturingInput));
+      rv.classList.toggle('rc-interactive', Boolean(showViewerHud && state.viewerCapturingInput && !ownerBusyVisible));
+      rv.classList.toggle('rc-owner-busy', ownerBusyVisible);
     }
     if (typeof window.updateCallFullscreenButtonVisibility === 'function') {
       window.updateCallFullscreenButtonVisibility();
@@ -736,17 +824,22 @@
     switch (msg.t) {
       case 'm':
       case 'k':
-        if (isLocalSharing() && state.sharerAllowInput) {
+        if (isLocalSharing() && state.sharerAllowInput && !state.sharerOwnerBusy) {
           localAgent.sendWs(msg);
         }
         break;
       case 'paste':
-        if (isLocalSharing() && state.sharerAllowInput) {
+        if (isLocalSharing() && state.sharerAllowInput && !state.sharerOwnerBusy) {
           localAgent.sendWs({ t: 'paste' });
         }
         break;
       case 'rel':
         if (isLocalSharing()) localAgent.sendWs({ t: 'rel' });
+        break;
+      case 'rc_owner_busy':
+        if (state.peerSharingScreen && state.peerAllowInput) {
+          setPeerOwnerBusy(Boolean(msg.busy), Number(msg.duration_ms || 2800));
+        }
         break;
       case 'rc_share_state': {
         const prevInput = state.peerAllowInput;
@@ -755,11 +848,17 @@
         state.peerAllowClipboard = Boolean(msg.sharing && msg.allowClipboard);
         if (!state.peerAllowInput) {
           state.viewerCapturingInput = false;
-        } else if (!prevInput && state.peerAllowInput) {
-          state.viewerCapturingInput = true;
-          const rv = $id('remote-video');
-          if (rv) try { rv.focus({ preventScroll: true }); } catch (_e) {}
-          showToast('🖱️ Собеседник разрешил управление — мышь и клавиатура активны', 2500);
+          setPeerOwnerBusy(false, 0);
+        } else {
+          if (typeof msg.ownerBusy === 'boolean') {
+            setPeerOwnerBusy(msg.ownerBusy, 2800);
+          }
+          if (!prevInput && state.peerAllowInput) {
+            state.viewerCapturingInput = true;
+            const rv = $id('remote-video');
+            if (rv) try { rv.focus({ preventScroll: true }); } catch (_e) {}
+            showToast('🖱️ Собеседник разрешил управление — мышь и клавиатура активны', 2500);
+          }
         }
         updateHuds();
         break;
@@ -879,7 +978,7 @@
     });
 
     rv.addEventListener('mousemove', (e) => {
-      if (!state.viewerCapturingInput || !state.peerAllowInput) return;
+      if (!state.viewerCapturingInput || !state.peerAllowInput || state.peerOwnerBusy) return;
       const coords = mapVideoCoords(e.clientX, e.clientY);
       if (!coords) return;
       const now = performance.now();
@@ -891,7 +990,7 @@
         if (!state.moveRaf) {
           state.moveRaf = requestAnimationFrame(() => {
             state.moveRaf = null;
-            if (state.pendingMoveEv && state.viewerCapturingInput) {
+            if (state.pendingMoveEv && state.viewerCapturingInput && !state.peerOwnerBusy) {
               state.lastMouseSentAt = performance.now();
               sendMouseDc({ t: 'm', action: 'move', x: state.pendingMoveEv.x, y: state.pendingMoveEv.y });
               state.pendingMoveEv = null;
@@ -902,7 +1001,7 @@
     });
 
     rv.addEventListener('mousedown', (e) => {
-      if (!state.viewerCapturingInput || !state.peerAllowInput) return;
+      if (!state.viewerCapturingInput || !state.peerAllowInput || state.peerOwnerBusy) return;
       const coords = mapVideoCoords(e.clientX, e.clientY);
       if (!coords || !coords.inside) return;
       e.preventDefault();
@@ -912,7 +1011,7 @@
     });
 
     rv.addEventListener('mouseup', (e) => {
-      if (!state.viewerCapturingInput || !state.peerAllowInput) return;
+      if (!state.viewerCapturingInput || !state.peerAllowInput || state.peerOwnerBusy) return;
       const coords = mapVideoCoords(e.clientX, e.clientY);
       if (!coords) return;
       e.preventDefault();
@@ -928,7 +1027,7 @@
     });
 
     rv.addEventListener('wheel', (e) => {
-      if (!state.viewerCapturingInput || !state.peerAllowInput) return;
+      if (!state.viewerCapturingInput || !state.peerAllowInput || state.peerOwnerBusy) return;
       const coords = mapVideoCoords(e.clientX, e.clientY);
       if (!coords || !coords.inside) return;
       e.preventDefault();
@@ -966,6 +1065,8 @@
         return;
       }
 
+      if (state.peerOwnerBusy) return;
+
       e.preventDefault();
       e.stopPropagation();
 
@@ -973,7 +1074,7 @@
       const isPaste = ((e.ctrlKey && !e.altKey && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert'));
       if (isPaste && state.peerAllowClipboard && !e.repeat) {
         sendLocalClipboardToPeer(true).then((sent) => {
-          if (!sent && state.peerAllowInput) {
+          if (!sent && state.peerAllowInput && !state.peerOwnerBusy) {
             sendPeerSignal({ t: 'paste' });
           }
         });
@@ -1003,7 +1104,7 @@
     }, true);
 
     window.addEventListener('keyup', (e) => {
-      if (!state.viewerCapturingInput || !state.peerAllowInput) return;
+      if (!state.viewerCapturingInput || !state.peerAllowInput || state.peerOwnerBusy) return;
       const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
       e.preventDefault();
@@ -1084,16 +1185,21 @@
     state.sharerAudio = false;
     state.sharerAllowInput = false;
     state.sharerAllowClipboard = false;
+    state.sharerOwnerBusy = false;
     state.hostHudCollapsed = false;
     state.viewerHudCollapsed = false;
     state.peerSharingScreen = false;
     state.peerAllowInput = false;
     state.peerAllowClipboard = false;
+    state.peerOwnerBusy = false;
+    clearTimeout(state.peerOwnerBusyTimer);
+    state.peerOwnerBusyTimer = null;
     state.viewerCapturingInput = false;
     state.incomingBatch = null;
     state.isSendingFiles = false;
     state.lastClipboardTextFromPeer = null;
     setStatusHudProgress('');
+    localAgent.sendWs({ t: 'rc_guard', active: false });
     localAgent.sendWs({ t: 'rel' });
     const cm = $id('rc-consent-modal');
     if (cm) cm.style.display = 'none';
@@ -1129,7 +1235,10 @@
     toggleSharerInput: () => {
       if (!isLocalSharing()) return;
       state.sharerAllowInput = !state.sharerAllowInput;
-      if (!state.sharerAllowInput) localAgent.sendWs({ t: 'rel' });
+      if (!state.sharerAllowInput) {
+        state.sharerOwnerBusy = false;
+        localAgent.sendWs({ t: 'rel' });
+      }
       broadcastShareState();
     },
     toggleSharerClipboard: () => {
@@ -1140,6 +1249,7 @@
     revokeAllSharerPerms: () => {
       state.sharerAllowInput = false;
       state.sharerAllowClipboard = false;
+      state.sharerOwnerBusy = false;
       localAgent.sendWs({ t: 'rel' });
       broadcastShareState();
       showToast('Удалённое управление и буфер отключены', 2000);
@@ -1170,6 +1280,9 @@
       if (!isScreen) {
         state.peerAllowInput = false;
         state.peerAllowClipboard = false;
+        state.peerOwnerBusy = false;
+        clearTimeout(state.peerOwnerBusyTimer);
+        state.peerOwnerBusyTimer = null;
         state.viewerCapturingInput = false;
         state.viewerHudCollapsed = false;
       }
@@ -1179,7 +1292,9 @@
       detachSystemAudioFromMix();
       state.sharerAllowInput = false;
       state.sharerAllowClipboard = false;
+      state.sharerOwnerBusy = false;
       state.hostHudCollapsed = false;
+      localAgent.sendWs({ t: 'rc_guard', active: false });
       localAgent.sendWs({ t: 'rel' });
       broadcastShareState();
     },

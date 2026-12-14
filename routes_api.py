@@ -15,7 +15,7 @@ import zipfile
 from typing import Any
 
 from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 import config
 import db
@@ -963,6 +963,192 @@ def register_api_routes(app: FastAPI):
         await config.run_db(db.register_upload, filename, user)
         return {"url": f"/uploads/{filename}", "name": orig_name, "size": size}
 
+    _CHUNK_ROOT = os.path.join(config.UPLOAD_DIR, ".chunks")
+
+    def _chunk_dir_for(upload_id: str) -> str:
+        clean_id = re.sub(r"[^a-zA-Z0-9_-]", "", upload_id or "")[:64]
+        if not clean_id or len(clean_id) < 8:
+            raise HTTPException(400, "Некорректный идентификатор загрузки")
+        d = os.path.abspath(os.path.join(_CHUNK_ROOT, clean_id))
+        root = os.path.abspath(_CHUNK_ROOT)
+        if not d.startswith(root + os.sep):
+            raise HTTPException(400, "Некорректный путь загрузки")
+        return d
+
+    def _read_chunk_meta(cdir: str, user: str) -> dict[str, Any]:
+        meta_p = os.path.join(cdir, "meta.json")
+        if not os.path.isfile(meta_p):
+            raise HTTPException(404, "Сессия загрузки не найдена или истекла")
+        try:
+            with open(meta_p, encoding="utf-8") as mf:
+                meta = json.load(mf)
+        except Exception as exc:
+            raise HTTPException(404, "Метаданные загрузки повреждены") from exc
+        if meta.get("user") != user:
+            raise HTTPException(403, "Нет доступа к этой загрузке")
+        return meta
+
+    @app.post("/upload/init")
+    async def upload_chunk_init(request: Request, user: str = Depends(security.current_user)):
+        await asyncio.to_thread(media.cleanup_stale_chunk_uploads)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        orig_name = str(body.get("orig_name") or "file")[:240]
+        try:
+            total_size = max(0, int(body.get("total_size") or 0))
+        except (TypeError, ValueError):
+            total_size = 0
+        free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+        if free < config.MIN_FREE_AFTER:
+            raise HTTPException(507, "Мало свободного места на диске хоста")
+
+        os.makedirs(_CHUNK_ROOT, exist_ok=True)
+        req_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(body.get("upload_id") or ""))[:64]
+        if len(req_id) >= 8:
+            cdir = os.path.abspath(os.path.join(_CHUNK_ROOT, req_id))
+            if os.path.isdir(cdir):
+                meta_p = os.path.join(cdir, "meta.json")
+                part_p = os.path.join(cdir, "data.part")
+                if os.path.isfile(meta_p) and os.path.isfile(part_p):
+                    try:
+                        meta = _read_chunk_meta(cdir, user)
+                        return {
+                            "upload_id": req_id,
+                            "uploaded_bytes": os.path.getsize(part_p),
+                            "total_size": int(meta.get("total_size") or total_size),
+                            "chunk_max": 32 * 1024 * 1024,
+                        }
+                    except HTTPException:
+                        pass
+
+        upload_id = uuid.uuid4().hex
+        cdir = _chunk_dir_for(upload_id)
+        os.makedirs(cdir, exist_ok=True)
+        part_p = os.path.join(cdir, "data.part")
+        meta_p = os.path.join(cdir, "meta.json")
+        with open(part_p, "wb"):
+            pass
+        meta_obj = {
+            "user": user,
+            "orig_name": orig_name,
+            "total_size": total_size,
+            "created_at": time.time(),
+        }
+        with open(meta_p, "w", encoding="utf-8") as mf:
+            json.dump(meta_obj, mf, ensure_ascii=False)
+        return {
+            "upload_id": upload_id,
+            "uploaded_bytes": 0,
+            "total_size": total_size,
+            "chunk_max": 32 * 1024 * 1024,
+        }
+
+    @app.get("/upload/status/{upload_id}")
+    async def upload_chunk_status(upload_id: str, user: str = Depends(security.current_user)):
+        cdir = _chunk_dir_for(upload_id)
+        meta = _read_chunk_meta(cdir, user)
+        part_p = os.path.join(cdir, "data.part")
+        cur_size = os.path.getsize(part_p) if os.path.isfile(part_p) else 0
+        return {
+            "upload_id": upload_id,
+            "uploaded_bytes": cur_size,
+            "total_size": int(meta.get("total_size") or 0),
+        }
+
+    @app.put("/upload/chunk/{upload_id}")
+    async def upload_chunk_put(
+        upload_id: str,
+        request: Request,
+        offset: int = Query(default=0, ge=0),
+        user: str = Depends(security.current_user),
+    ):
+        cdir = _chunk_dir_for(upload_id)
+        _read_chunk_meta(cdir, user)
+        part_p = os.path.join(cdir, "data.part")
+        cur_size = os.path.getsize(part_p) if os.path.isfile(part_p) else 0
+        if offset != cur_size:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Смещение не совпадает (сервер={cur_size}, клиент={offset})",
+                headers={"X-Uploaded-Bytes": str(cur_size)},
+            )
+        free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+        if free < config.MIN_FREE_AFTER:
+            raise HTTPException(507, "Мало свободного места на диске хоста")
+
+        written_this_chunk = 0
+        since_disk_check = 0
+        f = await asyncio.to_thread(open, part_p, "r+b" if os.path.exists(part_p) else "wb")
+        try:
+            await asyncio.to_thread(f.seek, cur_size)
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                written_this_chunk += len(chunk)
+                since_disk_check += len(chunk)
+                if written_this_chunk > 64 * 1024 * 1024:
+                    raise HTTPException(413, "Слишком большой размер одного чанка")
+                if since_disk_check >= 16 * 1024 * 1024:
+                    since_disk_check = 0
+                    free_now = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+                    if free_now < config.MIN_FREE_AFTER:
+                        raise HTTPException(507, "Недостаточно свободного места на диске хоста")
+                await asyncio.to_thread(f.write, chunk)
+            await asyncio.to_thread(f.flush)
+        except Exception:
+            try:
+                await asyncio.to_thread(f.close)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(os.truncate, part_p, cur_size)
+            except OSError:
+                pass
+            raise
+        await asyncio.to_thread(f.close)
+        try:
+            os.utime(cdir, None)
+        except OSError:
+            pass
+        return {"ok": True, "uploaded_bytes": cur_size + written_this_chunk}
+
+    @app.post("/upload/finish/{upload_id}")
+    async def upload_chunk_finish(upload_id: str, user: str = Depends(security.current_user)):
+        cdir = _chunk_dir_for(upload_id)
+        meta = _read_chunk_meta(cdir, user)
+        part_p = os.path.join(cdir, "data.part")
+        if not os.path.isfile(part_p):
+            raise HTTPException(404, "Файл чанков не найден")
+        free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+        if free < config.MIN_FREE_AFTER:
+            raise HTTPException(507, "Мало свободного места на диске хоста")
+
+        orig_name = str(meta.get("orig_name") or "file")
+        filename = f"{uuid.uuid4().hex}_{config.safe_filename(orig_name)}"
+        final_path = os.path.join(config.UPLOAD_DIR, filename)
+        await asyncio.to_thread(os.replace, part_p, final_path)
+        size = await asyncio.to_thread(os.path.getsize, final_path)
+        try:
+            await asyncio.to_thread(shutil.rmtree, cdir, True)
+        except Exception:
+            pass
+        await config.run_db(db.register_upload, filename, user)
+        return {"url": f"/uploads/{filename}", "name": orig_name, "size": size}
+
+    @app.delete("/upload/chunk/{upload_id}")
+    async def upload_chunk_abort(upload_id: str, user: str = Depends(security.current_user)):
+        cdir = _chunk_dir_for(upload_id)
+        _read_chunk_meta(cdir, user)
+        try:
+            await asyncio.to_thread(shutil.rmtree, cdir, True)
+        except Exception:
+            pass
+        return {"status": "ok"}
+
     @app.delete("/upload")
     async def delete_unreferenced_upload(url: str = Query(...), user: str = Depends(security.current_user)):
         if not url or not url.startswith("/uploads/"):
@@ -1026,6 +1212,7 @@ def register_api_routes(app: FastAPI):
     @app.get("/uploads/{filename}")
     async def get_uploaded_file(
         filename: str,
+        request: Request,
         download: int = Query(default=0),
         user: str = Depends(security.current_user_media),
     ):
@@ -1041,12 +1228,46 @@ def register_api_routes(app: FastAPI):
 
         ext = os.path.splitext(clean_name)[1].lower()
         media_type, _ = mimetypes.guess_type(filepath)
-        headers = {"X-Content-Type-Options": "nosniff"}
-
-        if download == 0 and ext in config.SAFE_INLINE_MEDIA_EXT and ext not in config.FORCE_ATTACHMENT_EXT:
-            return FileResponse(filepath, media_type=media_type or "application/octet-stream", headers=headers)
-
+        is_inline = (download == 0 and ext in config.SAFE_INLINE_MEDIA_EXT and ext not in config.FORCE_ATTACHMENT_EXT)
+        resp_mime = (media_type or "application/octet-stream") if is_inline else "application/octet-stream"
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": "bytes",
+        }
         display_name = clean_name.split("_", 1)[1] if "_" in clean_name and len(clean_name.split("_", 1)[0]) == 32 else clean_name
+
+        file_size = os.path.getsize(filepath)
+        range_hdr = request.headers.get("range")
+        if range_hdr and file_size > 0:
+            m = re.match(r"bytes=(\d*)-(\d*)", range_hdr.strip(), re.IGNORECASE)
+            if not m or (not m.group(1) and not m.group(2)):
+                raise HTTPException(416, "Некорректный Range", headers={"Content-Range": f"bytes */{file_size}"})
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else (file_size - 1)
+            else:
+                suffix_len = int(m.group(2))
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            if start >= file_size or end < start:
+                raise HTTPException(416, "Range за пределами файла", headers={"Content-Range": f"bytes */{file_size}"})
+            end = min(end, file_size - 1)
+            content_len = end - start + 1
+            headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+            headers["Content-Length"] = str(content_len)
+            if not is_inline:
+                quoted_name = urllib.parse.quote(display_name, safe="")
+                headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quoted_name}"
+            return StreamingResponse(
+                media.iter_file_range(filepath, start, end),
+                status_code=206,
+                media_type=resp_mime,
+                headers=headers,
+            )
+
+        if is_inline:
+            return FileResponse(filepath, media_type=resp_mime, headers=headers)
+
         return FileResponse(
             filepath,
             media_type="application/octet-stream",
@@ -1360,6 +1581,23 @@ def register_api_routes(app: FastAPI):
 
     @app.get("/cert")
     async def get_cert():
+        ca_path = os.path.join(db.APP_DATA, "ca_cert.pem")
+        cert_path = os.path.join(db.APP_DATA, "cert.pem")
+        if os.path.exists(ca_path):
+            return FileResponse(ca_path, media_type="application/x-x509-ca-cert", filename="catty_root_ca.crt")
+        if os.path.exists(cert_path):
+            return FileResponse(cert_path, media_type="application/x-x509-ca-cert", filename="catty_cert.crt")
+        raise HTTPException(404)
+
+    @app.get("/cert/ca")
+    async def get_cert_ca():
+        ca_path = os.path.join(db.APP_DATA, "ca_cert.pem")
+        if os.path.exists(ca_path):
+            return FileResponse(ca_path, media_type="application/x-x509-ca-cert", filename="catty_root_ca.crt")
+        raise HTTPException(404)
+
+    @app.get("/cert/leaf")
+    async def get_cert_leaf():
         cert_path = os.path.join(db.APP_DATA, "cert.pem")
         if os.path.exists(cert_path):
             return FileResponse(cert_path, media_type="application/x-x509-ca-cert", filename="catty_cert.crt")

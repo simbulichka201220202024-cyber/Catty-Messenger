@@ -1110,6 +1110,309 @@ async function decryptEncryptedStreamToWritable(resOrBuf, keyB64, nonceB64, expe
     }
 }
 
+async function encryptAndUploadFileStreaming(fileOrBlob, opts = {}) {
+    if (!fileOrBlob) throw new Error("Файл не выбран");
+    const authHeadersObj = (opts && opts.headers) || {};
+    const cs = Math.max(64 * 1024, Math.min(16 * 1024 * 1024, Number(opts.chunkSize) || CATTY_EF_CHUNK_SIZE));
+    const netBatchTarget = Math.max(4 * 1024 * 1024, Math.min(24 * 1024 * 1024, Number(opts.netBatchBytes) || (16 * 1024 * 1024)));
+    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    const registerAbort = typeof opts.onRegisterAbort === "function" ? opts.onRegisterAbort : null;
+
+    const totalPlain = Number(fileOrBlob.size || 0);
+    const numChunks = totalPlain === 0 ? 1 : Math.ceil(totalPlain / cs);
+    const totalEncEstimate = 20 + totalPlain + numChunks * (4 + 16);
+
+    const rawKey = crypto.getRandomValues(new Uint8Array(32));
+    const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
+    const aesKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+
+    let aborted = false;
+    let currentFetchCtrl = null;
+    let uploadId = null;
+
+    if (registerAbort) {
+        registerAbort(() => {
+            aborted = true;
+            try { if (currentFetchCtrl) currentFetchCtrl.abort(); } catch (_e) {}
+            if (uploadId) {
+                fetch(`/upload/chunk/${encodeURIComponent(uploadId)}`, {
+                    method: "DELETE",
+                    headers: authHeadersObj,
+                }).catch(() => {});
+            }
+        });
+    }
+
+    const initRes = await fetch("/upload/init", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, authHeadersObj),
+        body: JSON.stringify({
+            orig_name: String(opts.uploadName || "blob.cenc"),
+            total_size: totalEncEstimate,
+        }),
+    });
+    if (!initRes.ok) {
+        let msg = `HTTP ${initRes.status}`;
+        try {
+            const j = await initRes.json();
+            if (j && j.detail) msg = j.detail;
+        } catch (_e) {}
+        throw new Error(msg);
+    }
+    const initData = await initRes.json();
+    uploadId = initData.upload_id;
+    let serverOffset = Number(initData.uploaded_bytes || 0);
+
+    const startedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    let plainDone = 0;
+
+    const emitProgress = (uploadedSoFar) => {
+        if (!onProgress) return;
+        const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        const elapsed = Math.max(0.25, (now - startedAt) / 1000);
+        const speedMBps = (uploadedSoFar / (1024 * 1024)) / elapsed;
+        const denom = Math.max(1, totalEncEstimate);
+        const pct = Math.min(99, Math.round((uploadedSoFar / denom) * 100));
+        const remBytes = Math.max(0, totalEncEstimate - uploadedSoFar);
+        const bps = uploadedSoFar / elapsed;
+        const etaSec = bps > 1024 ? Math.ceil(remBytes / bps) : 0;
+        onProgress({
+            loaded: uploadedSoFar,
+            total: totalEncEstimate,
+            pct,
+            speedMBps,
+            etaSec,
+            plainDone,
+            totalPlain,
+        });
+    };
+
+    const sendBatch = async (partsArray, batchByteLen) => {
+        if (batchByteLen <= 0) return;
+        const batchBlob = new Blob(partsArray, { type: "application/octet-stream" });
+        const expectedOffset = serverOffset;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 5; attempt++) {
+            if (aborted) {
+                const abErr = new Error("Загрузка отменена");
+                abErr.isAborted = true;
+                throw abErr;
+            }
+            currentFetchCtrl = new AbortController();
+            try {
+                const res = await fetch(`/upload/chunk/${encodeURIComponent(uploadId)}?offset=${expectedOffset}`, {
+                    method: "PUT",
+                    headers: Object.assign({ "Content-Type": "application/octet-stream" }, authHeadersObj),
+                    body: batchBlob,
+                    signal: currentFetchCtrl.signal,
+                });
+                currentFetchCtrl = null;
+                if (res.ok) {
+                    const j = await res.json();
+                    serverOffset = Number(j.uploaded_bytes ?? (expectedOffset + batchByteLen));
+                    emitProgress(serverOffset);
+                    return;
+                }
+                if (res.status === 409) {
+                    const srvOff = Number(res.headers.get("X-Uploaded-Bytes") || -1);
+                    if (srvOff >= expectedOffset + batchByteLen) {
+                        serverOffset = expectedOffset + batchByteLen;
+                        emitProgress(serverOffset);
+                        return;
+                    }
+                    if (srvOff > expectedOffset && srvOff < expectedOffset + batchByteLen) {
+                        const tailStart = srvOff - expectedOffset;
+                        const tailBlob = batchBlob.slice(tailStart);
+                        const retryRes = await fetch(`/upload/chunk/${encodeURIComponent(uploadId)}?offset=${srvOff}`, {
+                            method: "PUT",
+                            headers: Object.assign({ "Content-Type": "application/octet-stream" }, authHeadersObj),
+                            body: tailBlob,
+                        });
+                        if (retryRes.ok) {
+                            const rj = await retryRes.json();
+                            serverOffset = Number(rj.uploaded_bytes ?? (expectedOffset + batchByteLen));
+                            emitProgress(serverOffset);
+                            return;
+                        }
+                    }
+                }
+                let detail = `HTTP ${res.status}`;
+                try {
+                    const errJ = await res.json();
+                    if (errJ && errJ.detail) detail = errJ.detail;
+                } catch (_e) {}
+                if (res.status === 401 || res.status === 403 || res.status === 413 || res.status === 507) {
+                    throw new Error(detail);
+                }
+                lastErr = new Error(detail);
+            } catch (err) {
+                currentFetchCtrl = null;
+                if (aborted || (err && err.name === "AbortError")) {
+                    const abErr = new Error("Загрузка отменена");
+                    abErr.isAborted = true;
+                    throw abErr;
+                }
+                lastErr = err;
+                if (err && /места|размер|доступ|авториз/i.test(String(err.message || ""))) {
+                    throw err;
+                }
+            }
+            await new Promise((r) => setTimeout(r, Math.min(8000, 900 * (attempt + 1))));
+        }
+        throw lastErr || new Error("Сбой отправки фрагмента файла");
+    };
+
+    try {
+        const header = new Uint8Array(20);
+        header.set(CATTY_EF_MAGIC_BYTES, 0);
+        header.set(noncePrefix, 8);
+        new DataView(header.buffer).setUint32(16, cs >>> 0, false);
+
+        let batchParts = [header];
+        let batchBytes = header.byteLength;
+
+        if (totalPlain === 0) {
+            const iv = _buildChunkIv(noncePrefix, 0);
+            const aad = _buildChunkAad(0, true);
+            const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, aesKey, new Uint8Array(0)));
+            const lenB = _u32beBytes(ct.byteLength);
+            batchParts.push(lenB, ct);
+            batchBytes += 4 + ct.byteLength;
+            await sendBatch(batchParts, batchBytes);
+        } else {
+            let offset = 0;
+            let chunkIdx = 0;
+            while (offset < totalPlain) {
+                if (aborted) {
+                    const abErr = new Error("Загрузка отменена");
+                    abErr.isAborted = true;
+                    throw abErr;
+                }
+                const end = Math.min(totalPlain, offset + cs);
+                const isLast = end >= totalPlain;
+                const sliceBuf = await fileOrBlob.slice(offset, end).arrayBuffer();
+                const iv = _buildChunkIv(noncePrefix, chunkIdx);
+                const aad = _buildChunkAad(chunkIdx, isLast);
+                const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, aesKey, sliceBuf));
+                const lenB = _u32beBytes(ct.byteLength);
+                batchParts.push(lenB, ct);
+                batchBytes += 4 + ct.byteLength;
+                offset = end;
+                plainDone = end;
+                chunkIdx++;
+                if (batchBytes >= netBatchTarget || isLast) {
+                    const sendParts = batchParts;
+                    const sendLen = batchBytes;
+                    batchParts = [];
+                    batchBytes = 0;
+                    await sendBatch(sendParts, sendLen);
+                }
+            }
+        }
+
+        const finRes = await fetch(`/upload/finish/${encodeURIComponent(uploadId)}`, {
+            method: "POST",
+            headers: authHeadersObj,
+        });
+        if (!finRes.ok) {
+            let msg = `HTTP ${finRes.status}`;
+            try {
+                const fj = await finRes.json();
+                if (fj && fj.detail) msg = fj.detail;
+            } catch (_e) {}
+            throw new Error(msg);
+        }
+        const finData = await finRes.json();
+        return {
+            url: finData.url,
+            name: finData.name,
+            size: finData.size,
+            keyB64: bufferToBase64(rawKey.buffer),
+            nonceB64: bufferToBase64(noncePrefix.buffer),
+            chunkSize: cs,
+        };
+    } catch (err) {
+        if (uploadId) {
+            fetch(`/upload/chunk/${encodeURIComponent(uploadId)}`, {
+                method: "DELETE",
+                headers: authHeadersObj,
+            }).catch(() => {});
+        }
+        throw err;
+    }
+}
+
+async function fetchResumableStream(url, headers = {}) {
+    const firstHeaders = Object.assign({}, headers || {});
+    const firstRes = await fetch(url, { headers: firstHeaders });
+    if (!firstRes.ok) throw new Error(`HTTP ${firstRes.status}`);
+
+    const totalLen = Number(firstRes.headers.get("Content-Length") || 0);
+    const acceptRanges = (firstRes.headers.get("Accept-Ranges") || "").toLowerCase() === "bytes";
+    if (!firstRes.body || typeof firstRes.body.getReader !== "function" || !acceptRanges || totalLen <= 0) {
+        return firstRes;
+    }
+
+    let currentReader = firstRes.body.getReader();
+    let offset = 0;
+    let retries = 0;
+
+    const stream = new ReadableStream({
+        async pull(controller) {
+            while (true) {
+                try {
+                    const { value, done } = await currentReader.read();
+                    if (done) {
+                        if (offset < totalLen && retries < 8) {
+                            retries++;
+                            await new Promise((r) => setTimeout(r, Math.min(5000, 700 * retries)));
+                            const rHeaders = Object.assign({}, headers || {}, { Range: `bytes=${offset}-` });
+                            const nextRes = await fetch(url, { headers: rHeaders });
+                            if (!nextRes.ok || (nextRes.status !== 206 && nextRes.status !== 200)) {
+                                throw new Error(`HTTP ${nextRes.status}`);
+                            }
+                            currentReader = nextRes.body.getReader();
+                            continue;
+                        }
+                        controller.close();
+                        return;
+                    }
+                    if (value && value.byteLength > 0) {
+                        offset += value.byteLength;
+                        retries = 0;
+                        controller.enqueue(value);
+                        return;
+                    }
+                } catch (err) {
+                    if (offset > 0 && offset < totalLen && retries < 8) {
+                        retries++;
+                        await new Promise((r) => setTimeout(r, Math.min(5000, 700 * retries)));
+                        try {
+                            const rHeaders = Object.assign({}, headers || {}, { Range: `bytes=${offset}-` });
+                            const nextRes = await fetch(url, { headers: rHeaders });
+                            if (!nextRes.ok) throw new Error(`HTTP ${nextRes.status}`);
+                            currentReader = nextRes.body.getReader();
+                            continue;
+                        } catch (_reErr) {}
+                    }
+                    controller.error(err);
+                    return;
+                }
+            }
+        },
+        cancel(reason) {
+            try { return currentReader.cancel(reason); } catch (_e) {}
+        },
+    });
+
+    return {
+        ok: true,
+        status: firstRes.status,
+        headers: firstRes.headers,
+        body: stream,
+    };
+}
+
 function packE2eeEnvelope(type, body = {}, meta = {}) {
     const base = { __catty_e2ee: 1, t: String(type || "text") };
     if (meta && typeof meta === "object") {

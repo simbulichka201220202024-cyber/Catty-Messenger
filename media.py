@@ -170,3 +170,39 @@ async def _save_upload_streaming(upload: UploadFile, filepath: str, max_size: in
         except Exception:
             pass
         raise
+
+
+def cleanup_stale_chunk_uploads(max_age_sec: float = 24 * 3600):
+    import shutil
+    import time
+
+    chunk_root = os.path.join(config.UPLOAD_DIR, ".chunks")
+    if not os.path.isdir(chunk_root):
+        return
+    now = time.time()
+    try:
+        for entry in os.listdir(chunk_root):
+            p = os.path.join(chunk_root, entry)
+            try:
+                st = os.stat(p)
+                if now - st.st_mtime > max_age_sec:
+                    if os.path.isdir(p):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.remove(p)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def iter_file_range(filepath: str, start: int, end: int, chunk_size: int = 1024 * 1024):
+    with open(filepath, "rb") as f:
+        f.seek(start)
+        remaining = end - start + 1
+        while remaining > 0:
+            data = f.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
