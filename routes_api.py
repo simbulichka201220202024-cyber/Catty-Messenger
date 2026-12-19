@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -22,6 +23,8 @@ import db
 import media
 import security
 import ws_server
+
+log = config.get_logger("catty.api")
 
 _DEFAULT_README_FALLBACK = """# Catty Messenger
 
@@ -72,11 +75,11 @@ _POPUP_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
       function hideMe(){
         const c=document.getElementById('c');
         c.classList.remove('show','call-shake');c.classList.add('hiding');
-        setTimeout(()=>fetch('/host/popup/hide',{method:'POST'}).catch(()=>{}),260);
+        setTimeout(()=>fetch('/host/popup/hide?force=1&token='+encodeURIComponent(POPUP_TOKEN),{method:'POST'}).catch(()=>{}),260);
       }
       function onCardClick(){
         if(!currentData)return;
-        if(currentData.kind==='call') sendAct('focus');
+        if(currentData.kind==='call' || currentData.kind==='group_call') sendAct('focus');
         else if(currentData.group_id) sendAct('open_group');
         else sendAct('open_chat');
       }
@@ -102,9 +105,10 @@ _POPUP_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
         }
         act.innerHTML='';
         c.classList.remove('hiding','call-shake');
-        if(d.kind==='call'){
-          const r=document.createElement('button');r.className='cbtn rej';r.textContent='✖';r.onclick=(e)=>{e.stopPropagation();sendAct('reject_call');};
-          const a=document.createElement('button');a.className='cbtn acc';a.textContent='📞';a.onclick=(e)=>{e.stopPropagation();sendAct('accept_call');};
+        if(d.kind==='call' || d.kind==='group_call'){
+          const isGrp=d.kind==='group_call';
+          const r=document.createElement('button');r.className='cbtn rej';r.textContent='✖';r.onclick=(e)=>{e.stopPropagation();sendAct(isGrp?'reject_group_call':'reject_call');};
+          const a=document.createElement('button');a.className='cbtn acc';a.textContent='📞';a.onclick=(e)=>{e.stopPropagation();sendAct(isGrp?'accept_group_call':'accept_call');};
           act.append(r,a);
           c.classList.add('call-shake');
         }else{
@@ -171,8 +175,8 @@ def _find_local_distribution() -> dict[str, str] | None:
                         full = os.path.join(d, fn)
                         if os.path.isfile(full):
                             return {"mode": "onefile", "exe_path": full, "dir_path": d}
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Не удалось просмотреть каталог dist (%s): %s", d, exc)
     return None
 
 
@@ -199,8 +203,8 @@ def _get_or_build_onedir_zip(dist_info: dict[str, str]) -> str:
                 old_sig = json.load(mf)
             if old_sig == sig and os.path.getsize(zip_path) > 100 * 1024:
                 return zip_path
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError) as exc:
+            log.warning("Кэш архива обновления невалиден, пересборка: %s", exc)
 
     tmp_zip = zip_path + f".part.{os.getpid()}"
     readme_src = _find_readme_path(dir_path)
@@ -235,12 +239,13 @@ def _get_or_build_onedir_zip(dist_info: dict[str, str]) -> str:
         with open(meta_path, "w", encoding="utf-8") as mf:
             json.dump(sig, mf)
         return zip_path
-    except Exception:
+    except Exception as exc:
+        log.exception("Ошибка сборки onedir-архива обновления: %s", exc)
         try:
             if os.path.exists(tmp_zip):
                 os.remove(tmp_zip)
-        except OSError:
-            pass
+        except OSError as rm_exc:
+            log.debug("Не удалось удалить временный архив %s: %s", tmp_zip, rm_exc)
         raise
 
 
@@ -274,6 +279,12 @@ def _format_group_for_api(g: dict) -> dict:
     return out
 
 
+def _require_host_bridge_token(request: Request):
+    tok = request.headers.get("x-catty-agent-token") or request.query_params.get("token") or ""
+    if not tok or not hmac.compare_digest(tok, config._HOST_BRIDGE_TOKEN):
+        raise HTTPException(403, "Недействительный токен локального агента")
+
+
 def register_api_routes(app: FastAPI):
     @app.get("/version")
     async def get_version():
@@ -296,7 +307,8 @@ def register_api_routes(app: FastAPI):
                 zip_path = await config.run_db(_get_or_build_onedir_zip, dist_info)
                 sha = await config.run_db(config._file_sha256, zip_path)
             except Exception as e:
-                raise HTTPException(500, f"Не удалось упаковать сборку: {e}") from e
+                log.exception("Не удалось упаковать локальную сборку: %s", e)
+                raise HTTPException(500, "Не удалось упаковать сборку") from e
             return FileResponse(
                 zip_path,
                 media_type="application/zip",
@@ -450,6 +462,7 @@ def register_api_routes(app: FastAPI):
         tok = x_token or catty_token
         if tok:
             await config.run_db(db.delete_session, tok)
+            await ws_server._kick_by_token(tok, code=4001)
         response.delete_cookie("catty_token")
         return {"status": "ok"}
 
@@ -525,7 +538,14 @@ def register_api_routes(app: FastAPI):
         return {"status": "ok", "email": clean_email}
 
     @app.post("/account/change_password")
-    async def change_account_password(data: config.PasswordChangeIn, user: str = Depends(security.current_user)):
+    async def change_account_password(
+        data: config.PasswordChangeIn,
+        request: Request,
+        x_token: str | None = Header(default=None),
+        catty_token: str | None = Cookie(default=None),
+        user: str = Depends(security.current_user),
+    ):
+        security._check_rate_limit(security._get_client_ip(request))
         if len(data.new_password) < 4 or len(data.new_password) > config.MAX_PASSWORD_LEN:
             raise HTTPException(400, f"Новый пароль: от 4 до {config.MAX_PASSWORD_LEN} символов")
         has_pw = await config.run_db(db.user_has_password, user)
@@ -534,6 +554,9 @@ def register_api_routes(app: FastAPI):
             if not auth:
                 raise HTTPException(403, "Текущий пароль неверен")
         await config.run_db(db.change_user_password, user, data.new_password)
+        cur_tok = x_token or catty_token
+        await config.run_db(db.delete_user_sessions, user, cur_tok)
+        await ws_server._kick_other_sessions(user, cur_tok, code=4001)
         return {"status": "ok"}
 
     @app.get("/account/inactivity_policy")
@@ -582,9 +605,11 @@ def register_api_routes(app: FastAPI):
     @app.post("/account/delete")
     async def delete_my_account(
         data: config.AccountDeleteIn,
+        request: Request,
         response: Response,
         user: str = Depends(security.current_user),
     ):
+        security._check_rate_limit(security._get_client_ip(request))
         has_pw = await config.run_db(db.user_has_password, user)
         if has_pw:
             auth = await config.run_db(db.authenticate_user, user, data.password or "")
@@ -594,7 +619,7 @@ def register_api_routes(app: FastAPI):
             if (data.confirm_username or "").strip() != user:
                 raise HTTPException(403, "Введите ваш точный логин для подтверждения")
         removed = await config.run_db(db.delete_user, user)
-        media._delete_upload_files(removed)
+        await asyncio.to_thread(media._delete_upload_files, removed)
         response.delete_cookie("catty_token")
         await ws_server._kick(user, code=4001)
         await ws_server.broadcast({"type": "user_deleted", "user": user})
@@ -650,7 +675,10 @@ def register_api_routes(app: FastAPI):
 
     @app.post("/keys/upload")
     async def upload_key(data: config.KeyUpload, user: str = Depends(security.current_user)):
-        await config.run_db(db.save_public_key, user, data.public_key, data.kid)
+        try:
+            await config.run_db(db.save_public_key, user, data.public_key, data.kid)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return {"status": "ok"}
 
     @app.get("/keys/get/{target}")
@@ -705,6 +733,7 @@ def register_api_routes(app: FastAPI):
     async def host_save_theme(data: config.HostThemeIn, request: Request):
         if not security._is_localhost_request(request):
             raise HTTPException(403, "Доступно только Хосту на этом ПК")
+        _require_host_bridge_token(request)
         t_name = data.theme if data.theme in config._SPLASH_THEME_PALETTES else "midnight"
         acc = data.accent.strip() if config._HEX_COLOR_RE.match((data.accent or "").strip()) else ""
         prefs = config._load_launcher_prefs()
@@ -725,14 +754,18 @@ def register_api_routes(app: FastAPI):
 
     @app.post("/host/window/ready")
     async def host_window_ready(request: Request):
-        if not security._is_localhost_request(request):
-            raise HTTPException(403, "Доступно только Хосту на этом ПК")
+        _require_host_bridge_token(request)
+        fn = config.host_ui_hooks.get("reveal_host_window")
+        if fn:
+            fn("js_ready")
         return {"status": "ok"}
 
     @app.post("/host/window/painted")
     async def host_window_painted(request: Request):
-        if not security._is_localhost_request(request):
-            raise HTTPException(403, "Доступно только Хосту на этом ПК")
+        _require_host_bridge_token(request)
+        fn = config.host_ui_hooks.get("reveal_host_window")
+        if fn:
+            fn("js_painted")
         return {"status": "ok"}
 
     @app.post("/host/window/minimize")
@@ -749,10 +782,12 @@ def register_api_routes(app: FastAPI):
     async def host_window_show(request: Request, user: str = Depends(security.current_user)):
         if not security._is_localhost_request(request):
             raise HTTPException(403, "Доступно только Хосту на этом ПК")
-        for key in ("restore_host_window", "hide_popup_window"):
-            fn = config.host_ui_hooks.get(key)
-            if fn:
-                fn()
+        restore_fn = config.host_ui_hooks.get("restore_host_window")
+        if restore_fn:
+            restore_fn()
+        hide_fn = config.host_ui_hooks.get("hide_popup_window")
+        if hide_fn:
+            hide_fn(force=True)
         return {"status": "ok"}
 
     @app.post("/host/window/quit")
@@ -833,12 +868,13 @@ def register_api_routes(app: FastAPI):
         return {"status": "ok", "has_popup": bool(has_popup_fn and has_popup_fn())}
 
     @app.post("/host/popup/hide")
-    async def host_popup_hide(request: Request):
+    async def host_popup_hide(request: Request, force: bool = Query(default=False)):
         if not security._is_localhost_request(request):
             raise HTTPException(403, "Доступно только Хосту на этом ПК")
+        _require_host_bridge_token(request)
         fn = config.host_ui_hooks.get("hide_popup_window")
         if fn:
-            threading.Timer(0.01, fn).start()
+            threading.Timer(0.01, lambda: fn(force=bool(force))).start()
         return {"status": "ok"}
 
     @app.get("/host/call_window/status")
@@ -863,6 +899,7 @@ def register_api_routes(app: FastAPI):
     async def host_call_window_hide(request: Request):
         if not security._is_localhost_request(request):
             raise HTTPException(403, "Доступно только Хосту на этом ПК")
+        _require_host_bridge_token(request)
         fn = config.host_ui_hooks.get("hide_call_window")
         if fn:
             threading.Timer(0.01, fn).start()
@@ -882,10 +919,10 @@ def register_api_routes(app: FastAPI):
             raise HTTPException(403, "Недействительный токен действия")
         hide_fn = config.host_ui_hooks.get("hide_popup_window")
         if hide_fn:
-            hide_fn()
+            hide_fn(force=True)
 
         def _run():
-            if act in ("accept_call", "open_chat", "open_group", "focus"):
+            if act in ("accept_call", "accept_group_call", "open_chat", "open_group", "focus"):
                 restore_fn = config.host_ui_hooks.get("restore_host_window")
                 if restore_fn:
                     restore_fn()
@@ -896,6 +933,10 @@ def register_api_routes(app: FastAPI):
                 eval_fn("!window.isAppLocked && window.acceptCall && window.acceptCall()")
             elif act == "reject_call":
                 eval_fn("!window.isAppLocked && window.rejectCall && window.rejectCall()")
+            elif act == "accept_group_call":
+                eval_fn("!window.isAppLocked && window.acceptGroupIncomingCall && window.acceptGroupIncomingCall()")
+            elif act == "reject_group_call":
+                eval_fn("!window.isAppLocked && window.dismissGroupIncomingCall && window.dismissGroupIncomingCall()")
             elif act == "open_group" and gid.isdigit():
                 eval_fn(f"!window.isAppLocked && window.openGroup && window.openGroup({int(gid)})")
             elif act == "open_chat" and peer:
@@ -922,8 +963,8 @@ def register_api_routes(app: FastAPI):
         if (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free < config.MIN_FREE_AFTER:
             try:
                 os.remove(filepath)
-            except Exception:
-                pass
+            except OSError as exc:
+                log.debug("Не удалось удалить временный файл %s: %s", filepath, exc)
             raise HTTPException(507, "Мало свободного места на диске хоста")
 
         ctype = (file.content_type or "").lower()
@@ -937,8 +978,8 @@ def register_api_routes(app: FastAPI):
                 new_size = os.path.getsize(new_path)
                 try:
                     os.remove(filepath)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    log.debug("Не удалось удалить исходник видео %s: %s", filepath, exc)
                 await config.run_db(db.register_upload, new_name, user)
                 return {"url": f"/uploads/{new_name}", "name": orig_name, "size": new_size}
 
@@ -951,19 +992,27 @@ def register_api_routes(app: FastAPI):
                 if new_size < size:
                     try:
                         os.remove(filepath)
-                    except Exception:
-                        pass
+                    except OSError as exc:
+                        log.debug("Не удалось удалить исходник фото %s: %s", filepath, exc)
                     await config.run_db(db.register_upload, new_name, user)
                     return {"url": f"/uploads/{new_name}", "name": orig_name, "size": new_size}
                 try:
                     os.remove(new_path)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    log.debug("Не удалось удалить несжатый дубликат %s: %s", new_path, exc)
 
         await config.run_db(db.register_upload, filename, user)
         return {"url": f"/uploads/{filename}", "name": orig_name, "size": size}
 
     _CHUNK_ROOT = os.path.join(config.UPLOAD_DIR, ".chunks")
+    _chunk_locks: dict[str, asyncio.Lock] = {}
+
+    def _get_chunk_lock(upload_id: str) -> asyncio.Lock:
+        lock = _chunk_locks.get(upload_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            _chunk_locks[upload_id] = lock
+        return lock
 
     def _chunk_dir_for(upload_id: str) -> str:
         clean_id = re.sub(r"[^a-zA-Z0-9_-]", "", upload_id or "")[:64]
@@ -1022,8 +1071,8 @@ def register_api_routes(app: FastAPI):
                             "total_size": int(meta.get("total_size") or total_size),
                             "chunk_max": 32 * 1024 * 1024,
                         }
-                    except HTTPException:
-                        pass
+                    except HTTPException as exc:
+                        log.debug("Старая чанковая сессия %s недоступна для возобновления: %s", req_id, exc.detail)
 
         upload_id = uuid.uuid4().hex
         cdir = _chunk_dir_for(upload_id)
@@ -1068,85 +1117,104 @@ def register_api_routes(app: FastAPI):
     ):
         cdir = _chunk_dir_for(upload_id)
         _read_chunk_meta(cdir, user)
-        part_p = os.path.join(cdir, "data.part")
-        cur_size = os.path.getsize(part_p) if os.path.isfile(part_p) else 0
-        if offset != cur_size:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Смещение не совпадает (сервер={cur_size}, клиент={offset})",
-                headers={"X-Uploaded-Bytes": str(cur_size)},
-            )
-        free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
-        if free < config.MIN_FREE_AFTER:
-            raise HTTPException(507, "Мало свободного места на диске хоста")
+        lock = _get_chunk_lock(os.path.basename(cdir))
+        async with lock:
+            _read_chunk_meta(cdir, user)
+            part_p = os.path.join(cdir, "data.part")
+            cur_size = os.path.getsize(part_p) if os.path.isfile(part_p) else 0
+            if offset != cur_size:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Смещение не совпадает (сервер={cur_size}, клиент={offset})",
+                    headers={"X-Uploaded-Bytes": str(cur_size)},
+                )
+            free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+            if free < config.MIN_FREE_AFTER:
+                raise HTTPException(507, "Мало свободного места на диске хоста")
 
-        written_this_chunk = 0
-        since_disk_check = 0
-        f = await asyncio.to_thread(open, part_p, "r+b" if os.path.exists(part_p) else "wb")
-        try:
-            await asyncio.to_thread(f.seek, cur_size)
-            async for chunk in request.stream():
-                if not chunk:
-                    continue
-                written_this_chunk += len(chunk)
-                since_disk_check += len(chunk)
-                if written_this_chunk > 64 * 1024 * 1024:
-                    raise HTTPException(413, "Слишком большой размер одного чанка")
-                if since_disk_check >= 16 * 1024 * 1024:
-                    since_disk_check = 0
-                    free_now = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
-                    if free_now < config.MIN_FREE_AFTER:
-                        raise HTTPException(507, "Недостаточно свободного места на диске хоста")
-                await asyncio.to_thread(f.write, chunk)
-            await asyncio.to_thread(f.flush)
-        except Exception:
+            written_this_chunk = 0
+            since_disk_check = 0
+            f = await asyncio.to_thread(open, part_p, "r+b" if os.path.exists(part_p) else "wb")
             try:
-                await asyncio.to_thread(f.close)
+                await asyncio.to_thread(f.seek, cur_size)
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    written_this_chunk += len(chunk)
+                    since_disk_check += len(chunk)
+                    if written_this_chunk > 64 * 1024 * 1024:
+                        raise HTTPException(413, "Слишком большой размер одного чанка")
+                    if since_disk_check >= 16 * 1024 * 1024:
+                        since_disk_check = 0
+                        free_now = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+                        if free_now < config.MIN_FREE_AFTER:
+                            raise HTTPException(507, "Недостаточно свободного места на диске хоста")
+                    await asyncio.to_thread(f.write, chunk)
+                await asyncio.to_thread(f.flush)
             except Exception:
-                pass
+                try:
+                    await asyncio.to_thread(f.close)
+                except Exception as close_exc:
+                    log.debug("Не удалось закрыть чанк-файл после сбоя: %s", close_exc)
+                try:
+                    await asyncio.to_thread(os.truncate, part_p, cur_size)
+                except OSError as trunc_exc:
+                    log.debug("Не удалось откатить чанк-файл: %s", trunc_exc)
+                raise
+            await asyncio.to_thread(f.close)
             try:
-                await asyncio.to_thread(os.truncate, part_p, cur_size)
-            except OSError:
-                pass
-            raise
-        await asyncio.to_thread(f.close)
-        try:
-            os.utime(cdir, None)
-        except OSError:
-            pass
-        return {"ok": True, "uploaded_bytes": cur_size + written_this_chunk}
+                os.utime(cdir, None)
+            except OSError as ut_exc:
+                log.debug("Не удалось обновить mtime %s: %s", cdir, ut_exc)
+            return {"ok": True, "uploaded_bytes": cur_size + written_this_chunk}
 
     @app.post("/upload/finish/{upload_id}")
     async def upload_chunk_finish(upload_id: str, user: str = Depends(security.current_user)):
         cdir = _chunk_dir_for(upload_id)
-        meta = _read_chunk_meta(cdir, user)
-        part_p = os.path.join(cdir, "data.part")
-        if not os.path.isfile(part_p):
-            raise HTTPException(404, "Файл чанков не найден")
-        free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
-        if free < config.MIN_FREE_AFTER:
-            raise HTTPException(507, "Мало свободного места на диске хоста")
+        cid = os.path.basename(cdir)
+        lock = _get_chunk_lock(cid)
+        async with lock:
+            meta = _read_chunk_meta(cdir, user)
+            part_p = os.path.join(cdir, "data.part")
+            if not os.path.isfile(part_p):
+                raise HTTPException(404, "Файл чанков не найден")
+            expected_size = int(meta.get("total_size") or 0)
+            cur_size = await asyncio.to_thread(os.path.getsize, part_p)
+            if expected_size > 0 and cur_size != expected_size:
+                raise HTTPException(
+                    409,
+                    f"Загрузка не завершена (получено {cur_size} из {expected_size} байт)",
+                    headers={"X-Uploaded-Bytes": str(cur_size)},
+                )
+            free = (await asyncio.to_thread(shutil.disk_usage, config.UPLOAD_DIR)).free
+            if free < config.MIN_FREE_AFTER:
+                raise HTTPException(507, "Мало свободного места на диске хоста")
 
-        orig_name = str(meta.get("orig_name") or "file")
-        filename = f"{uuid.uuid4().hex}_{config.safe_filename(orig_name)}"
-        final_path = os.path.join(config.UPLOAD_DIR, filename)
-        await asyncio.to_thread(os.replace, part_p, final_path)
-        size = await asyncio.to_thread(os.path.getsize, final_path)
-        try:
-            await asyncio.to_thread(shutil.rmtree, cdir, True)
-        except Exception:
-            pass
-        await config.run_db(db.register_upload, filename, user)
-        return {"url": f"/uploads/{filename}", "name": orig_name, "size": size}
+            orig_name = str(meta.get("orig_name") or "file")
+            filename = f"{uuid.uuid4().hex}_{config.safe_filename(orig_name)}"
+            final_path = os.path.join(config.UPLOAD_DIR, filename)
+            await asyncio.to_thread(os.replace, part_p, final_path)
+            size = await asyncio.to_thread(os.path.getsize, final_path)
+            try:
+                await asyncio.to_thread(shutil.rmtree, cdir, True)
+            except Exception as rm_exc:
+                log.debug("Не удалось удалить каталог чанков %s: %s", cdir, rm_exc)
+            _chunk_locks.pop(cid, None)
+            await config.run_db(db.register_upload, filename, user)
+            return {"url": f"/uploads/{filename}", "name": orig_name, "size": size}
 
     @app.delete("/upload/chunk/{upload_id}")
     async def upload_chunk_abort(upload_id: str, user: str = Depends(security.current_user)):
         cdir = _chunk_dir_for(upload_id)
-        _read_chunk_meta(cdir, user)
-        try:
-            await asyncio.to_thread(shutil.rmtree, cdir, True)
-        except Exception:
-            pass
+        cid = os.path.basename(cdir)
+        lock = _get_chunk_lock(cid)
+        async with lock:
+            _read_chunk_meta(cdir, user)
+            try:
+                await asyncio.to_thread(shutil.rmtree, cdir, True)
+            except Exception as rm_exc:
+                log.debug("Не удалось удалить отменённый каталог чанков %s: %s", cdir, rm_exc)
+            _chunk_locks.pop(cid, None)
         return {"status": "ok"}
 
     @app.delete("/upload")
@@ -1296,41 +1364,54 @@ def register_api_routes(app: FastAPI):
                     try:
                         os.remove(path)
                         removed += 1
-                    except Exception:
-                        pass
+                    except OSError as exc:
+                        log.debug("Не удалось удалить старый файл %s: %s", path, exc)
             return {"status": "ok", "removed": removed}
         except Exception as e:
-            raise HTTPException(500, str(e))
+            log.exception("Ошибка очистки uploads: %s", e)
+            raise HTTPException(500, "Не удалось очистить папку загрузок") from e
+
+    _index_html_cache: dict[tuple[bool, int, str], str] = {}
 
     @app.get("/")
     async def index(request: Request):
         index_path = config.resource_path(os.path.join("static", "index.html"))
         if not os.path.exists(index_path):
             return HTMLResponse("<h1>Ошибка: index.html не найден</h1>", status_code=404)
-        with open(index_path, encoding="utf-8") as f:
-            html = f.read()
-
         is_call_win = request.query_params.get("call_win") == "1"
-        if is_call_win:
-            html = html.replace('<link rel="preload" as="image" href="/static/catty_logo.png">', '')
-            html = html.replace('<div id="catty-boot-splash">', '<div id="catty-boot-splash" style="display:none!important">')
-            call_win_css = (
-                '<style>html,body{background:#080808!important;color:#e2e8f0!important;}'
-                '#catty-boot-splash,#auth-screen,#app{display:none!important;}</style>'
-            )
-            if "<head>" in html:
-                html = html.replace("<head>", "<head>\n" + call_win_css, 1)
-
-        for asset in (
-            "/favicon.ico", "/static/catty_logo.png", "/static/crypto.js",
-            "/static/emoji/emoji_data.js", "/static/studio.js", "/static/camera_fx.js",
-            "/static/remote_control.js", "/static/mega.js", "/static/mega.css",
-        ):
-            html = re.sub(
-                rf'({re.escape(asset)})(?:\?v=[^"\'\s<>]*)?',
-                rf"\1?v={config.ASSET_VERSION}",
-                html,
-            )
+        try:
+            mtime_ns = os.stat(index_path).st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+        cache_key = (is_call_win, mtime_ns, config.ASSET_VERSION)
+        html = _index_html_cache.get(cache_key)
+        if html is None:
+            with open(index_path, encoding="utf-8") as f:
+                raw_html = f.read()
+            if is_call_win:
+                raw_html = raw_html.replace('<link rel="preload" as="image" href="/static/catty_logo.png">', '')
+                raw_html = raw_html.replace('<div id="catty-boot-splash">', '<div id="catty-boot-splash" style="display:none!important">')
+                call_win_css = (
+                    '<style>html,body{background:#080808!important;color:#e2e8f0!important;}'
+                    '#catty-boot-splash,#auth-screen,#app{display:none!important;}</style>'
+                )
+                if "<head>" in raw_html:
+                    raw_html = raw_html.replace("<head>", "<head>\n" + call_win_css, 1)
+            for asset in (
+                "/favicon.ico", "/static/catty_logo.png", "/static/crypto.js",
+                "/static/emoji/emoji_data.js", "/static/studio.js", "/static/camera_fx.js",
+                "/static/wasapi-worklet.js", "/static/noise_worklet.js",
+                "/static/remote_control.js", "/static/mega.js", "/static/mega.css",
+            ):
+                raw_html = re.sub(
+                    rf'({re.escape(asset)})(?:\?v=[^"\'\s<>]*)?',
+                    rf"\1?v={config.ASSET_VERSION}",
+                    raw_html,
+                )
+            if len(_index_html_cache) >= 4:
+                _index_html_cache.clear()
+            _index_html_cache[cache_key] = raw_html
+            html = raw_html
         host_info = None
         local_agent = None
         if security._is_localhost_request(request):
@@ -1544,13 +1625,9 @@ def register_api_routes(app: FastAPI):
         roles = grp.get("roles") or {}
         actor_role = roles.get(user)
         target_role = roles.get(target)
-        if user != target:
-            if actor_role == "owner":
-                pass
-            elif actor_role == "admin" and target_role == "member":
-                pass
-            else:
-                raise HTTPException(403, "Нет прав удалить этого участника")
+        can_remove_other = actor_role == "owner" or (actor_role == "admin" and target_role == "member")
+        if user != target and not can_remove_other:
+            raise HTTPException(403, "Нет прав удалить этого участника")
         if target == grp["owner"]:
             raise HTTPException(400, "Создатель может удалить группу целиком")
         await config.run_db(db.remove_group_member, group_id, target)
@@ -1575,7 +1652,7 @@ def register_api_routes(app: FastAPI):
         members = grp["members"]
         config.group_calls.pop(group_id, None)
         removed_urls = await config.run_db(db.delete_group, group_id)
-        media._delete_upload_files(removed_urls)
+        await asyncio.to_thread(media._delete_upload_files, removed_urls)
         await ws_server._notify_group_members(members, {"type": "group_deleted", "group_id": group_id})
         return {"status": "ok"}
 
@@ -1616,12 +1693,20 @@ def register_api_routes(app: FastAPI):
     @app.get("/admin/stats")
     async def admin_stats(user: str = Depends(security.require_host)):
         data = await config.run_db(db.get_admin_stats)
-        total_size = 0
-        if os.path.exists(config.UPLOAD_DIR):
-            for f in os.listdir(config.UPLOAD_DIR):
-                fp = os.path.join(config.UPLOAD_DIR, f)
-                if os.path.isfile(fp):
-                    total_size += os.path.getsize(fp)
+
+        def _calc_upload_size() -> int:
+            total = 0
+            if os.path.exists(config.UPLOAD_DIR):
+                for root, _dirs, files in os.walk(config.UPLOAD_DIR):
+                    for fn in files:
+                        fp = os.path.join(root, fn)
+                        try:
+                            total += os.path.getsize(fp)
+                        except OSError as exc:
+                            log.debug("Не удалось прочитать размер %s: %s", fp, exc)
+            return total
+
+        total_size = await asyncio.to_thread(_calc_upload_size)
         return {
             "total_users": data["users"],
             "online_now": len(config.online),
@@ -1634,7 +1719,7 @@ def register_api_routes(app: FastAPI):
         if target == user:
             raise HTTPException(400, "Нельзя удалить самого себя")
         removed_urls = await config.run_db(db.delete_user, target)
-        media._delete_upload_files(removed_urls)
+        await asyncio.to_thread(media._delete_upload_files, removed_urls)
         await ws_server._kick(target, code=4001)
         config.user_stats.pop(target, None)
         config.user_compat.pop(target, None)
@@ -1663,7 +1748,12 @@ def register_api_routes(app: FastAPI):
         ip = (data.ip or "").strip()
         if not ip:
             raise HTTPException(400, "Укажите IP")
+        try:
+            ip = str(ipaddress.ip_address(ip))
+        except ValueError as exc:
+            raise HTTPException(400, "Некорректный формат IP-адреса") from exc
         await config.run_db(db.ban_ip, ip)
+        await ws_server._kick_by_ip(ip, code=4003)
         return {"status": "ok"}
 
     @app.post("/admin/ip/unban")

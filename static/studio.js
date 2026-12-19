@@ -263,9 +263,13 @@ function applyAppearance(cfgInput, opts = {}) {
       const sig = `${themeKey}|${accentVal}`;
       if (window._lastSyncedHostTheme !== sig) {
         window._lastSyncedHostTheme = sig;
+        const hdr = { "Content-Type": "application/json" };
+        if (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token) {
+          hdr["X-Catty-Agent-Token"] = window.CATTY_LOCAL_AGENT.token;
+        }
         fetch("/host/theme", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: hdr,
           body: JSON.stringify({ theme: themeKey, accent: accentVal }),
           keepalive: true,
         }).catch(() => {});
@@ -994,6 +998,144 @@ function setActiveCattyToneVolume(kind, pct) {
   }
 }
 
+async function _safeSetSinkId(target, sink) {
+  if (!target || !sink || typeof target.setSinkId !== "function") return true;
+  try {
+    await target.setSinkId(sink);
+    return true;
+  } catch (err) {
+    const name = (err && err.name) || "";
+    if (name === "NotFoundError" || name === "AbortError" || name === "NotAllowedError") {
+      try {
+        if (typeof selectedSpeakerId !== "undefined" && selectedSpeakerId === sink) selectedSpeakerId = null;
+        if (typeof window.cattySetScopedItem === "function") window.cattySetScopedItem("catty_speaker_id", "", "calls");
+        else localStorage.removeItem("catty_speaker_id");
+      } catch (_e) {}
+      try { await target.setSinkId(""); } catch (_e) {}
+    }
+    return false;
+  }
+}
+
+async function _resumeCtxFast(ctx, timeoutMs = 140) {
+  if (!ctx || ctx.state === "running") return true;
+  try {
+    await Promise.race([
+      ctx.resume().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch (_e) {}
+  return ctx.state === "running";
+}
+
+function _buildToneWavBlob(notes, baseGain) {
+  if (!Array.isArray(notes) || !notes.length) return null;
+  const sr = 22050;
+  let maxEnd = 0.05;
+  for (const n of notes) {
+    const end = Number(n.t || 0) + Number(n.d || 0.15) + 0.03;
+    if (end > maxEnd) maxEnd = end;
+  }
+  const numSamples = Math.max(1, Math.min(sr * 10, Math.ceil(maxEnd * sr)));
+  const mix = new Float32Array(numSamples);
+
+  for (const n of notes) {
+    const t0 = Math.max(0, Number(n.t || 0));
+    const dur = Math.max(0.02, Number(n.d || 0.12));
+    const s0 = Math.floor(t0 * sr);
+    const s1 = Math.min(numSamples, Math.ceil((t0 + dur) * sr));
+    const f0 = Math.max(40, Number(n.f || 440));
+    const f1 = n.fEnd ? Math.max(40, Number(n.fEnd)) : f0;
+    const peak = Number(n.vol || 0.32) * baseGain;
+    const attackS = Math.max(1, Math.floor((n.attack || 0.02) * sr));
+    const wave = n.type || "sine";
+    let phase = 0;
+
+    for (let i = s0; i < s1; i++) {
+      const k = i - s0;
+      const frac = k / Math.max(1, s1 - s0);
+      const freq = f1 !== f0 ? f0 * Math.pow(f1 / f0, Math.min(1, frac / 0.72)) : f0;
+      phase += (2 * Math.PI * freq) / sr;
+      let sample;
+      if (wave === "triangle") {
+        sample = (2 / Math.PI) * Math.asin(Math.sin(phase));
+      } else if (wave === "square") {
+        sample = Math.sin(phase) >= 0 ? 1 : -1;
+      } else if (wave === "sawtooth") {
+        const p = (phase / (2 * Math.PI)) % 1;
+        sample = 2 * p - 1;
+      } else {
+        sample = Math.sin(phase);
+      }
+      let env;
+      if (k < attackS) {
+        env = k / attackS;
+      } else {
+        const tailFrac = (k - attackS) / Math.max(1, (s1 - s0) - attackS);
+        env = Math.pow(0.004, tailFrac);
+      }
+      mix[i] += sample * peak * env;
+    }
+  }
+
+  const dataLen = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataLen);
+  const v = new DataView(buf);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  v.setUint32(4, 36 + dataLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  writeStr(36, "data");
+  v.setUint32(40, dataLen, true);
+
+  let off = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, mix[i]));
+    v.setInt16(off, clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767), true);
+    off += 2;
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+async function _playToneViaWavFallback(kind, resolvedPreset, tone, volMult, sink, mySeq) {
+  if (mySeq !== _tonePlaySeq) return false;
+  const baseScale = kind === "call" ? 0.85 : 0.78;
+  const blob = _buildToneWavBlob(tone.notes, baseScale);
+  if (!blob) return false;
+  const objUrl = URL.createObjectURL(blob);
+  const audio = new Audio(objUrl);
+  _cattyToneObjUrl = objUrl;
+  _cattyToneAudio = audio;
+  audio.volume = Math.max(0, Math.min(1, volMult));
+  if (sink) {
+    await _safeSetSinkId(audio, sink);
+    if (mySeq !== _tonePlaySeq) { stopCattyTone(); return false; }
+  }
+  audio.onended = () => {
+    if (_cattyToneAudio !== audio) return;
+    stopCattyTone();
+  };
+  _activeToneInfo = { kind, preset: resolvedPreset };
+  _emitCattyToneState();
+  try {
+    await audio.play();
+    return mySeq === _tonePlaySeq;
+  } catch (_e) {
+    if (_cattyToneAudio === audio) stopCattyTone();
+    return false;
+  }
+}
+
 async function playCattyTone(kind = "msg", presetOverride = null, opts = {}) {
   const volMult = _getCattyToneGainMult(kind);
   if (volMult <= 0) {
@@ -1007,6 +1149,11 @@ async function playCattyTone(kind = "msg", presetOverride = null, opts = {}) {
       : "classic";
   const preset = presetOverride || savedPreset || "classic";
   const mySeq = ++_tonePlaySeq;
+
+  const getSink = () =>
+    (typeof selectedSpeakerId !== "undefined" && selectedSpeakerId) ||
+    (typeof window.cattyGetScopedItem === "function" ? window.cattyGetScopedItem("catty_speaker_id") : localStorage.getItem("catty_speaker_id")) ||
+    "";
 
   if (preset === "custom") {
     try {
@@ -1022,34 +1169,41 @@ async function playCattyTone(kind = "msg", presetOverride = null, opts = {}) {
         _cattyToneAudio = new Audio(_cattyToneObjUrl);
         _cattyToneAudio.loop = Boolean(opts.loop);
         const baseScale = kind === "call" ? 1.0 : 0.9;
-        const sink = (typeof selectedSpeakerId !== "undefined" && selectedSpeakerId) || (typeof window.cattyGetScopedItem === "function" ? window.cattyGetScopedItem("catty_speaker_id") : localStorage.getItem("catty_speaker_id")) || "";
-        if (sink && typeof _cattyToneAudio.setSinkId === "function") {
-          await _cattyToneAudio.setSinkId(sink).catch(() => {});
+        const sink = getSink();
+        if (sink) {
+          await _safeSetSinkId(_cattyToneAudio, sink);
           if (mySeq !== _tonePlaySeq) { stopCattyTone(); return false; }
         }
         try {
-          const ctx = typeof getAudioCtx === "function"
+          let ctx = typeof getAudioCtx === "function"
             ? getAudioCtx()
-            : (window._cattyToneCtx || (window._cattyToneCtx = new (window.AudioContext || window["webkitAudioContext"])()));
-          if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+            : window._cattyToneCtx;
+          if (!ctx || ctx.state === "closed") {
+            ctx = window._cattyToneCtx = new (window.AudioContext || window["webkitAudioContext"])();
+          }
+          const running = await _resumeCtxFast(ctx, 140);
           if (mySeq !== _tonePlaySeq) { stopCattyTone(); return false; }
-          if (sink && typeof ctx.setSinkId === "function") await ctx.setSinkId(sink).catch(() => {});
-          if (mySeq !== _tonePlaySeq) { stopCattyTone(); return false; }
-          _cattyToneAudio.volume = 1.0;
-          _customToneMediaSrc = ctx.createMediaElementSource(_cattyToneAudio);
-          _customToneGain = ctx.createGain();
-          _customToneGain.gain.value = baseScale * volMult;
-          if (volMult > 1.0 && typeof ctx.createDynamicsCompressor === "function") {
-            _customToneComp = ctx.createDynamicsCompressor();
-            _customToneComp.threshold.value = -4;
-            _customToneComp.knee.value = 6;
-            _customToneComp.ratio.value = 12;
-            _customToneMediaSrc.connect(_customToneGain);
-            _customToneGain.connect(_customToneComp);
-            _customToneComp.connect(ctx.destination);
+          if (running) {
+            if (sink) await _safeSetSinkId(ctx, sink);
+            if (mySeq !== _tonePlaySeq) { stopCattyTone(); return false; }
+            _cattyToneAudio.volume = 1.0;
+            _customToneMediaSrc = ctx.createMediaElementSource(_cattyToneAudio);
+            _customToneGain = ctx.createGain();
+            _customToneGain.gain.value = baseScale * volMult;
+            if (volMult > 1.0 && typeof ctx.createDynamicsCompressor === "function") {
+              _customToneComp = ctx.createDynamicsCompressor();
+              _customToneComp.threshold.value = -4;
+              _customToneComp.knee.value = 6;
+              _customToneComp.ratio.value = 12;
+              _customToneMediaSrc.connect(_customToneGain);
+              _customToneGain.connect(_customToneComp);
+              _customToneComp.connect(ctx.destination);
+            } else {
+              _customToneMediaSrc.connect(_customToneGain);
+              _customToneGain.connect(ctx.destination);
+            }
           } else {
-            _customToneMediaSrc.connect(_customToneGain);
-            _customToneGain.connect(ctx.destination);
+            _cattyToneAudio.volume = Math.max(0, Math.min(1, baseScale * volMult));
           }
         } catch (e) {
           if (_cattyToneAudio) {
@@ -1075,22 +1229,27 @@ async function playCattyTone(kind = "msg", presetOverride = null, opts = {}) {
 
   if (mySeq !== _tonePlaySeq) return false;
   const tone = bank[preset] || bank.classic;
+  const resolvedPreset = bank[preset] ? preset : "classic";
   stopCattyTone();
   _tonePlaySeq = mySeq;
+  const sink = getSink();
+
   try {
-    const ctx = typeof getAudioCtx === "function"
+    let ctx = typeof getAudioCtx === "function"
       ? getAudioCtx()
-      : (window._cattyToneCtx || (window._cattyToneCtx = new (window.AudioContext || window["webkitAudioContext"])()));
-    if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => {});
+      : window._cattyToneCtx;
+    if (!ctx || ctx.state === "closed") {
+      ctx = window._cattyToneCtx = new (window.AudioContext || window["webkitAudioContext"])();
+    }
+    const running = await _resumeCtxFast(ctx, 140);
+    if (mySeq !== _tonePlaySeq) return false;
+    if (!running) {
+      return await _playToneViaWavFallback(kind, resolvedPreset, tone, volMult, sink, mySeq);
+    }
+    if (sink) {
+      await _safeSetSinkId(ctx, sink);
       if (mySeq !== _tonePlaySeq) return false;
     }
-    const sink = (typeof selectedSpeakerId !== "undefined" && selectedSpeakerId) || (typeof window.cattyGetScopedItem === "function" ? window.cattyGetScopedItem("catty_speaker_id") : localStorage.getItem("catty_speaker_id")) || "";
-    if (sink && typeof ctx.setSinkId === "function") {
-      await ctx.setSinkId(sink).catch(() => {});
-      if (mySeq !== _tonePlaySeq) return false;
-    }
-    const resolvedPreset = bank[preset] ? preset : "classic";
     const now = ctx.currentTime;
     const oscillators = [];
     let maxEndSec = 0;
@@ -1146,10 +1305,8 @@ async function playCattyTone(kind = "msg", presetOverride = null, opts = {}) {
     }, Math.ceil(maxEndSec * 1000) + 60);
     return true;
   } catch (e) {
-    _activeToneInfo = null;
-    _emitCattyToneState();
+    return await _playToneViaWavFallback(kind, resolvedPreset, tone, volMult, sink, mySeq);
   }
-  return false;
 }
 
 async function toggleCattyTone(kind = "msg", presetOverride = null, opts = {}) {

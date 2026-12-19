@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -8,6 +9,8 @@ import sqlite3
 import time
 from contextlib import closing
 from datetime import datetime
+
+log = logging.getLogger("catty.db")
 
 _UPLOAD_URL_RE = re.compile(r"/uploads/[^\s\"'<>\\]+")
 _SESSION_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -23,6 +26,10 @@ def _extract_upload_urls(text: str | None) -> list[str]:
             found.append(clean)
     return found
 
+
+def _escape_like_literal(value: str) -> str:
+    return (value or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 _base = os.getenv("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
 APP_DATA = os.path.join(_base, "CattyMessenger")
 os.makedirs(APP_DATA, exist_ok=True)
@@ -34,8 +41,8 @@ def _connect():
     try:
         con.execute("PRAGMA busy_timeout=5000")
         con.execute("PRAGMA foreign_keys=ON")
-    except Exception:
-        pass
+    except sqlite3.Error as exc:
+        log.warning("Ошибка применения PRAGMA при подключении к БД: %s", exc)
     return con
 
 
@@ -43,8 +50,8 @@ def init_db():
     with closing(_connect()) as con, con:
         try:
             con.execute("PRAGMA journal_mode=WAL")
-        except Exception:
-            pass
+        except sqlite3.Error as exc:
+            log.warning("Не удалось включить WAL режим SQLite: %s", exc)
 
         # 1. Пользователи
         con.execute("""CREATE TABLE IF NOT EXISTS users (
@@ -319,8 +326,7 @@ def register_user(username: str, password: str, force_host: bool = False) -> boo
                 has_host = con.execute("SELECT 1 FROM users WHERE role='host'").fetchone()
                 role = "user" if has_host else "host"
             else:
-                row = con.execute("SELECT COUNT(*) FROM users WHERE role='host'").fetchone()
-                role = "user" if row and row[0] > 0 else "host"
+                role = "user"
             try:
                 con.execute(
                     "INSERT INTO users (username, password, created_at, role, nickname, onboarding_done) VALUES (?, ?, ?, ?, ?, 0)",
@@ -421,9 +427,7 @@ def user_has_password(username: str) -> bool:
         row = con.execute("SELECT password FROM users WHERE username=?", (username,)).fetchone()
         if not row or not row[0]:
             return False
-        if verify_pass("", row[0]):
-            return False
-        return True
+        return not verify_pass("", row[0])
 
 
 def _hash_session_token(token: str) -> str:
@@ -468,9 +472,13 @@ def delete_session(token: str):
         con.execute("DELETE FROM sessions WHERE token=?", (tok_hash,))
 
 
-def delete_user_sessions(username: str):
+def delete_user_sessions(username: str, keep_token: str | None = None):
     with closing(_connect()) as con, con:
-        con.execute("DELETE FROM sessions WHERE username=?", (username,))
+        if keep_token:
+            keep_hash = _hash_session_token(keep_token)
+            con.execute("DELETE FROM sessions WHERE username=? AND token!=?", (username, keep_hash))
+        else:
+            con.execute("DELETE FROM sessions WHERE username=?", (username,))
 
 
 def cleanup_expired_sessions(ttl: float, now: float):
@@ -551,13 +559,14 @@ def can_access_upload(filename: str, username: str) -> bool:
         return False
     if clean.startswith(("avatar_", "gavatar_")):
         return True
-    pattern = f"%/uploads/{clean}%"
+    escaped = _escape_like_literal(clean)
+    pattern = f"%/uploads/{escaped}%"
     with closing(_connect()) as con:
         meta = con.execute("SELECT uploader FROM uploads_meta WHERE filename=?", (clean,)).fetchone()
         if meta and meta[0] == username:
             return True
         dm_ref = con.execute(
-            "SELECT 1 FROM messages WHERE (sender=? OR receiver=?) AND text LIKE ? LIMIT 1",
+            "SELECT 1 FROM messages WHERE (sender=? OR receiver=?) AND text LIKE ? ESCAPE '\\' LIMIT 1",
             (username, username, pattern),
         ).fetchone()
         if dm_ref:
@@ -566,7 +575,7 @@ def can_access_upload(filename: str, username: str) -> bool:
             """
             SELECT 1 FROM group_messages gm
             JOIN group_members gmem ON gmem.group_id = gm.group_id
-            WHERE gmem.username=? AND gm.text LIKE ?
+            WHERE gmem.username=? AND gm.text LIKE ? ESCAPE '\\'
             LIMIT 1
             """,
             (username, pattern),
@@ -580,18 +589,19 @@ def is_upload_owner_and_unreferenced(filename: str, username: str) -> bool:
     clean = os.path.basename(filename or "")
     if not clean or not username:
         return False
-    pattern = f"%/uploads/{clean}%"
+    escaped = _escape_like_literal(clean)
+    pattern = f"%/uploads/{escaped}%"
     with closing(_connect()) as con:
         meta = con.execute("SELECT uploader FROM uploads_meta WHERE filename=?", (clean,)).fetchone()
         if not meta or meta[0] != username:
             return False
-        if con.execute("SELECT 1 FROM users WHERE avatar LIKE ? LIMIT 1", (pattern,)).fetchone():
+        if con.execute("SELECT 1 FROM users WHERE avatar LIKE ? ESCAPE '\\' LIMIT 1", (pattern,)).fetchone():
             return False
-        if con.execute("SELECT 1 FROM groups WHERE avatar LIKE ? LIMIT 1", (pattern,)).fetchone():
+        if con.execute("SELECT 1 FROM groups WHERE avatar LIKE ? ESCAPE '\\' LIMIT 1", (pattern,)).fetchone():
             return False
-        if con.execute("SELECT 1 FROM messages WHERE text LIKE ? LIMIT 1", (pattern,)).fetchone():
+        if con.execute("SELECT 1 FROM messages WHERE text LIKE ? ESCAPE '\\' LIMIT 1", (pattern,)).fetchone():
             return False
-        if con.execute("SELECT 1 FROM group_messages WHERE text LIKE ? LIMIT 1", (pattern,)).fetchone():
+        if con.execute("SELECT 1 FROM group_messages WHERE text LIKE ? ESCAPE '\\' LIMIT 1", (pattern,)).fetchone():
             return False
         con.execute("DELETE FROM uploads_meta WHERE filename=?", (clean,))
         con.commit()
@@ -1429,8 +1439,8 @@ def get_group_messages(group_id: int, limit: int = 300, viewer: str | None = Non
             if r[4] == "poll":
                 try:
                     poll_ids.append(int(r[3]))
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    log.debug("Некорректный ID опроса в группе %r: %s", r[3], exc)
         polls_map = _build_polls_map(con, poll_ids, viewer=viewer)
 
     reactions_map: dict[int, dict[str, str]] = {}
@@ -1457,8 +1467,8 @@ def get_group_messages(group_id: int, limit: int = 300, viewer: str | None = Non
                 pid = int(r[3])
                 if pid in polls_map:
                     item["poll"] = polls_map[pid]
-            except Exception:
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Не удалось прикрепить опрос %r: %s", r[3], exc)
         out.append(item)
     return out
 
@@ -1493,8 +1503,8 @@ def delete_group_message(msg_id: int) -> list[str]:
             if row[0] == "poll":
                 try:
                     con.execute("DELETE FROM polls WHERE id=?", (int(row[1]),))
-                except Exception:
-                    pass
+                except (TypeError, ValueError, sqlite3.Error) as exc:
+                    log.warning("Не удалось удалить опрос %r при удалении сообщения: %s", row[1], exc)
             elif row[1]:
                 removed_urls = _extract_upload_urls(row[1])
         con.execute("DELETE FROM group_reactions WHERE msg_id=?", (msg_id,))
@@ -1660,8 +1670,8 @@ def cleanup_expired_messages(now_ts: float) -> tuple[list[tuple[int, str, str]],
             if mtype == "poll":
                 try:
                     con.execute("DELETE FROM polls WHERE id=?", (int(mtext),))
-                except Exception:
-                    pass
+                except (TypeError, ValueError, sqlite3.Error) as exc:
+                    log.warning("Не удалось удалить истёкший опрос %r: %s", mtext, exc)
             else:
                 removed_urls.extend(_extract_upload_urls(mtext))
             con.execute("DELETE FROM group_reactions WHERE msg_id=?", (mid,))
@@ -1743,8 +1753,8 @@ def delete_user(username: str) -> list[str]:
         ).fetchall():
             try:
                 con.execute("DELETE FROM polls WHERE id=?", (int(poll_txt),))
-            except Exception:
-                pass
+            except (TypeError, ValueError, sqlite3.Error) as exc:
+                log.warning("Не удалось удалить опрос %r при удалении пользователя %s: %s", poll_txt, username, exc)
         con.execute("DELETE FROM poll_votes WHERE username=?", (username,))
         con.execute("DELETE FROM group_read_state WHERE username=?", (username,))
         con.execute("DELETE FROM group_reactions WHERE username=?", (username,))
@@ -1813,8 +1823,29 @@ def _compute_kid(pub_key: str) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:12].upper()
 
 
+def _validate_public_ec_jwk(pub_key: str) -> dict:
+    try:
+        parsed = json.loads(pub_key)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Публичный ключ должен быть корректным JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("Публичный ключ должен быть объектом JWK")
+    if "d" in parsed:
+        raise ValueError("Запрещено передавать приватную часть ключа")
+    if parsed.get("kty") != "EC" or parsed.get("crv") != "P-256":
+        raise ValueError("Поддерживается только ключ ECDH P-256")
+    x = parsed.get("x")
+    y = parsed.get("y")
+    if not isinstance(x, str) or not x or not isinstance(y, str) or not y:
+        raise ValueError("Отсутствуют координаты публичного ключа")
+    return parsed
+
+
 def save_public_key(username: str, public_key: str, kid: str | None = None):
-    key_id = (kid or _compute_kid(public_key)).strip()
+    _validate_public_ec_jwk(public_key)
+    key_id = _compute_kid(public_key)
+    if kid and kid.strip().upper() != key_id:
+        log.warning("Несовпадение kid при загрузке ключа пользователя %s: %s != %s", username, kid, key_id)
     now_ts = time.time()
     with closing(_connect()) as con, con:
         con.execute(

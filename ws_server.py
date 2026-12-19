@@ -1,4 +1,5 @@
 import asyncio
+import math
 import re
 import time
 from datetime import datetime
@@ -9,6 +10,19 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 import config
 import db
 import media
+
+log = config.get_logger("catty.ws")
+
+MAX_MSG_TEXT_LEN = 256 * 1024
+_ws_meta: dict[int, tuple[str, str, str]] = {}  # id(ws) -> (username, token_hash, client_ip)
+
+
+def _is_real_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_real_num(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
 
 
 async def broadcast(msg: dict, exclude: str | None = None):
@@ -36,10 +50,53 @@ async def _try_send(username: str, payload: dict):
 async def _kick(username: str, code: int = 4001):
     ws = config.online.pop(username, None)
     if ws:
+        _ws_meta.pop(id(ws), None)
         try:
             await ws.close(code=code)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Не удалось закрыть WS при кике (%s): %s", username, exc)
+
+
+async def _kick_by_token(token: str, code: int = 4001):
+    if not token:
+        return
+    tok_hash = db._hash_session_token(token)
+    for username, ws in list(config.online.items()):
+        meta = _ws_meta.get(id(ws))
+        if meta and meta[1] == tok_hash:
+            if config.online.get(username) is ws:
+                config.online.pop(username, None)
+            _ws_meta.pop(id(ws), None)
+            try:
+                await ws.close(code=code)
+            except Exception as exc:
+                log.debug("Не удалось закрыть WS при выходе (%s): %s", username, exc)
+
+
+async def _kick_other_sessions(username: str, keep_token: str | None, code: int = 4001):
+    keep_hash = db._hash_session_token(keep_token) if keep_token else ""
+    ws = config.online.get(username)
+    if not ws:
+        return
+    meta = _ws_meta.get(id(ws))
+    if meta and meta[1] != keep_hash:
+        await _kick(username, code=code)
+
+
+async def _kick_by_ip(ip: str, code: int = 4003):
+    target_ip = (ip or "").strip()
+    if not target_ip:
+        return
+    for username, ws in list(config.online.items()):
+        meta = _ws_meta.get(id(ws))
+        if meta and meta[2] == target_ip:
+            if config.online.get(username) is ws:
+                config.online.pop(username, None)
+            _ws_meta.pop(id(ws), None)
+            try:
+                await ws.close(code=code)
+            except Exception as exc:
+                log.debug("Не удалось закрыть WS для IP %s (%s): %s", target_ip, username, exc)
 
 
 async def _notify_group_members(members: list[str], payload: dict, exclude: str | None = None):
@@ -80,13 +137,13 @@ async def _session_cleanup_loop():
             inactive_users = await config.run_db(db.find_inactive_users, now_ts)
             for uname in inactive_users:
                 removed = await config.run_db(db.delete_user, uname)
-                media._delete_upload_files(removed)
+                await asyncio.to_thread(media._delete_upload_files, removed)
                 await _kick(uname, code=4001)
                 await broadcast({"type": "user_deleted", "user": uname})
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Ошибка в фоновой очистке сессий: %s", exc)
 
 
 async def _ttl_cleanup_loop():
@@ -94,7 +151,7 @@ async def _ttl_cleanup_loop():
         try:
             await asyncio.sleep(5)
             expired_dm, expired_gm, removed_urls = await config.run_db(db.cleanup_expired_messages, time.time())
-            media._delete_upload_files(removed_urls)
+            await asyncio.to_thread(media._delete_upload_files, removed_urls)
             for mid, sender, receiver in expired_dm:
                 await _try_send(sender, {"type": "delete_message", "id": mid})
                 if receiver != sender:
@@ -108,8 +165,8 @@ async def _ttl_cleanup_loop():
                     )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Ошибка в фоновой очистке TTL-сообщений: %s", exc)
 
 
 async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: dict[str, Any]):
@@ -117,11 +174,11 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
         to = data.get("to")
         text = data.get("text")
         msg_type = str(data.get("msg_type") or "text")
-        reply_to_id = data.get("reply_to_id") if isinstance(data.get("reply_to_id"), int) else None
+        reply_to_id = data.get("reply_to_id") if _is_real_int(data.get("reply_to_id")) else None
         forwarded_from = data.get("forwarded_from") if isinstance(data.get("forwarded_from"), str) else None
         ttl_sec = data.get("ttl_seconds")
-        expires_at = (time.time() + int(ttl_sec)) if isinstance(ttl_sec, int) and ttl_sec > 0 else None
-        if not isinstance(text, str) or not text.strip():
+        expires_at = (time.time() + int(ttl_sec)) if _is_real_int(ttl_sec) and ttl_sec > 0 else None
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_MSG_TEXT_LEN:
             return
         if not isinstance(to, str) or not to or len(to) > 32:
             return
@@ -169,7 +226,7 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
     elif t == "edit_message":
         msg_id = data.get("id")
         new_text = data.get("text")
-        if isinstance(msg_id, int) and isinstance(new_text, str) and new_text.strip():
+        if _is_real_int(msg_id) and isinstance(new_text, str) and new_text.strip() and len(new_text) <= MAX_MSG_TEXT_LEN:
             receiver, edited_at = await config.run_db(db.edit_dm_message, msg_id, username, new_text)
             if receiver is not None:
                 ev = {
@@ -189,7 +246,7 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
         msg_id = data.get("id")
         target = data.get("target")
         is_pin = (t == "pin_message")
-        if not isinstance(msg_id, int) or scope not in ("dm", "group"):
+        if not _is_real_int(msg_id) or scope not in ("dm", "group"):
             return
         if scope == "dm" and isinstance(target, str):
             s, r = await config.run_db(db.is_message_participant, msg_id, username)
@@ -204,7 +261,7 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
                 if target != username:
                     await _try_send(target, {"type": "pins_update", "scope": "dm", "peer": username, "by": username, "pins": pins})
                 await websocket.send_json(ev)
-        elif scope == "group" and isinstance(target, int):
+        elif scope == "group" and _is_real_int(target):
             grp = await config.run_db(db.get_group, target)
             if grp and username in grp["members"]:
                 gm_gid, _ = await config.run_db(db.get_group_message_info, msg_id)
@@ -221,7 +278,7 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
 
     elif t in ("typing", "action"):
         to = data.get("to")
-        if isinstance(to, str) and to != username:
+        if isinstance(to, str) and to != username and to in config.online:
             await _try_send(to, {"type": t, "action": data.get("action", "text"), "from": username})
 
     elif t == "read_ack":
@@ -234,7 +291,7 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
     elif t == "reaction":
         msg_id = data.get("id")
         emoji = data.get("emoji")
-        if isinstance(msg_id, int) and isinstance(emoji, str) and 1 <= len(emoji) <= 16:
+        if _is_real_int(msg_id) and isinstance(emoji, str) and 1 <= len(emoji) <= 16:
             sender, receiver = await config.run_db(db.is_message_participant, msg_id, username)
             if sender and receiver:
                 if await config.run_db(db.toggle_reaction, msg_id, username, emoji):
@@ -248,13 +305,13 @@ async def _handle_dm_event(websocket: WebSocket, username: str, t: str, data: di
     elif t == "delete_message":
         msg_id = data.get("id")
         for_all = bool(data.get("for_everyone", False))
-        if isinstance(msg_id, int):
+        if _is_real_int(msg_id):
             sender, receiver = await config.run_db(db.is_message_participant, msg_id, username)
             if sender and receiver:
                 if for_all:
                     if sender == username:
                         removed_urls = await config.run_db(db.delete_message, msg_id)
-                        media._delete_upload_files(removed_urls)
+                        await asyncio.to_thread(media._delete_upload_files, removed_urls)
                         if receiver != sender:
                             await _try_send(receiver, {"type": "delete_message", "id": msg_id})
                         await websocket.send_json({"type": "delete_message", "id": msg_id})
@@ -279,11 +336,11 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
         gid = data.get("group_id")
         text = data.get("text")
         msg_type = str(data.get("msg_type") or "text")
-        reply_to_id = data.get("reply_to_id") if isinstance(data.get("reply_to_id"), int) else None
+        reply_to_id = data.get("reply_to_id") if _is_real_int(data.get("reply_to_id")) else None
         forwarded_from = data.get("forwarded_from") if isinstance(data.get("forwarded_from"), str) else None
         ttl_sec = data.get("ttl_seconds")
-        expires_at = (time.time() + int(ttl_sec)) if isinstance(ttl_sec, int) and ttl_sec > 0 else None
-        if not isinstance(gid, int) or not isinstance(text, str) or not text.strip():
+        expires_at = (time.time() + int(ttl_sec)) if _is_real_int(ttl_sec) and ttl_sec > 0 else None
+        if not _is_real_int(gid) or not isinstance(text, str) or not text.strip() or len(text) > MAX_MSG_TEXT_LEN:
             return
         if not config.MSG_TYPE_SAFE_RE.match(msg_type):
             msg_type = "text"
@@ -317,21 +374,28 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
     elif t == "group_edit_message":
         msg_id = data.get("id")
         new_text = data.get("text")
-        if isinstance(msg_id, int) and isinstance(new_text, str) and new_text.strip():
+        if _is_real_int(msg_id) and isinstance(new_text, str) and new_text.strip() and len(new_text) <= MAX_MSG_TEXT_LEN:
             gid, edited_at = await config.run_db(db.edit_group_message, msg_id, username, new_text)
             if gid is not None:
                 grp = await config.run_db(db.get_group, gid)
                 if grp and username in grp["members"]:
                     await _notify_group_members(
                         grp["members"],
-                        {"type": "group_edit_message", "group_id": gid, "id": msg_id, "text": new_text, "edited_at": edited_at},
+                        {
+                            "type": "group_edit_message",
+                            "group_id": gid,
+                            "id": msg_id,
+                            "sender": username,
+                            "text": new_text,
+                            "edited_at": edited_at,
+                        },
                     )
 
     elif t == "group_read_ack":
         gid = data.get("group_id")
         last_id = data.get("last_id")
-        if isinstance(gid, int) and await config.run_db(db.is_group_member, gid, username):
-            await config.run_db(db.mark_group_read, gid, username, last_id if isinstance(last_id, int) else None)
+        if _is_real_int(gid) and await config.run_db(db.is_group_member, gid, username):
+            await config.run_db(db.mark_group_read, gid, username, last_id if _is_real_int(last_id) else None)
 
     elif t == "group_create_poll":
         gid = data.get("group_id")
@@ -339,7 +403,7 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
         options = data.get("options")
         multi_choice = bool(data.get("multi_choice", False))
         is_anonymous = bool(data.get("is_anonymous", False))
-        if not isinstance(gid, int) or not isinstance(question, str) or not question.strip():
+        if not _is_real_int(gid) or not isinstance(question, str) or not question.strip() or len(question) > MAX_MSG_TEXT_LEN:
             return
         if not isinstance(options, list) or len([o for o in options if isinstance(o, str) and o.strip()]) < 2:
             return
@@ -364,7 +428,7 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
     elif t == "poll_vote":
         poll_id = data.get("poll_id")
         option_idx = data.get("option_idx")
-        if isinstance(poll_id, int) and isinstance(option_idx, int):
+        if _is_real_int(poll_id) and _is_real_int(option_idx):
             gid = await config.run_db(db.get_poll_group_id, poll_id)
             if gid is not None:
                 grp = await config.run_db(db.get_group, gid)
@@ -380,7 +444,7 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
 
     elif t == "group_typing":
         gid = data.get("group_id")
-        if isinstance(gid, int):
+        if _is_real_int(gid):
             grp = await config.run_db(db.get_group, gid)
             if grp and username in grp["members"]:
                 await _notify_group_members(
@@ -397,7 +461,7 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
     elif t == "group_reaction":
         msg_id = data.get("id")
         emoji = data.get("emoji")
-        if isinstance(msg_id, int) and isinstance(emoji, str) and 1 <= len(emoji) <= 16:
+        if _is_real_int(msg_id) and isinstance(emoji, str) and 1 <= len(emoji) <= 16:
             gid, _ = await config.run_db(db.get_group_message_info, msg_id)
             if gid is not None:
                 grp = await config.run_db(db.get_group, gid)
@@ -411,13 +475,13 @@ async def _handle_group_event(username: str, t: str, data: dict[str, Any]):
 
     elif t == "group_delete_message":
         msg_id = data.get("id")
-        if isinstance(msg_id, int):
+        if _is_real_int(msg_id):
             gid, sender = await config.run_db(db.get_group_message_info, msg_id)
             if gid is not None:
                 grp = await config.run_db(db.get_group, gid)
                 if grp and username in grp["members"] and (sender == username or grp["owner"] == username):
                     removed_urls = await config.run_db(db.delete_group_message, msg_id)
-                    media._delete_upload_files(removed_urls)
+                    await asyncio.to_thread(media._delete_upload_files, removed_urls)
                     await _notify_group_members(
                         grp["members"],
                         {"type": "group_delete_message", "group_id": gid, "id": msg_id},
@@ -428,7 +492,7 @@ async def _handle_group_call_event(websocket: WebSocket, username: str, t: str, 
     if t == "group_call_join":
         gid = data.get("group_id")
         call_type = data.get("call_type", "video")
-        if not isinstance(gid, int):
+        if not _is_real_int(gid):
             return
         grp = await config.run_db(db.get_group, gid)
         if not grp or username not in grp["members"]:
@@ -474,7 +538,7 @@ async def _handle_group_call_event(websocket: WebSocket, username: str, t: str, 
 
     elif t == "group_call_leave":
         gid = data.get("group_id")
-        if isinstance(gid, int) and gid in config.group_calls:
+        if _is_real_int(gid) and gid in config.group_calls:
             peers = config.group_calls[gid]
             if username in peers:
                 peers.discard(username)
@@ -500,7 +564,7 @@ async def _handle_group_call_event(websocket: WebSocket, username: str, t: str, 
     ):
         gid = data.get("group_id")
         to = data.get("to")
-        if isinstance(gid, int):
+        if _is_real_int(gid):
             peers = config.group_calls.get(gid, set())
             if username in peers:
                 forwarded = dict(data)
@@ -517,7 +581,7 @@ async def _handle_group_call_event(websocket: WebSocket, username: str, t: str, 
 
     elif t == "group_call_media_state":
         gid = data.get("group_id")
-        if isinstance(gid, int):
+        if _is_real_int(gid):
             peers = config.group_calls.get(gid, set())
             if username in peers:
                 payload = {
@@ -587,11 +651,13 @@ def register_ws_routes(app: FastAPI):
 
         old = config.online.get(username)
         config.online[username] = websocket
+        _ws_meta[id(websocket)] = (username, db._hash_session_token(effective_token), client_ip)
         if old and old is not websocket:
+            _ws_meta.pop(id(old), None)
             try:
                 await old.close(code=4002)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Не удалось закрыть прежнее WS-подключение (%s): %s", username, exc)
 
         async def _ping_loop():
             while True:
@@ -629,15 +695,19 @@ def register_ws_routes(app: FastAPI):
                     if t == "request_speedtest_bytes":
                         try:
                             await websocket.send_bytes(b"\0" * (50 * 1024))
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            log.debug("Не удалось отправить speedtest-пакет (%s): %s", username, exc)
                     elif t == "speed":
                         if username in config.user_stats:
-                            config.user_stats[username]["speed"] = data.get("speed", -1)
+                            raw_spd = data.get("speed", -1)
+                            if _is_real_num(raw_spd):
+                                config.user_stats[username]["speed"] = max(-1.0, min(100000.0, float(raw_spd)))
                     elif t == "pong":
                         if username in config.user_stats:
-                            rtt = int((time.time() - data.get("time", time.time())) * 1000)
-                            config.user_stats[username]["ping"] = max(0, rtt)
+                            raw_t = data.get("time")
+                            if _is_real_num(raw_t):
+                                rtt = int((time.time() - float(raw_t)) * 1000)
+                                config.user_stats[username]["ping"] = max(0, min(600000, rtt))
                     elif t == "client_hello":
                         cv = re.sub(r"[^0-9A-Za-z._-]", "", str(data.get("client_version") or "").strip().lstrip("vV"))[:24]
                         uv = re.sub(r"[^0-9A-Za-z._-]", "", str(data.get("ui_version") or config.APP_VERSION).strip().lstrip("vV"))[:24]
@@ -672,7 +742,7 @@ def register_ws_routes(app: FastAPI):
                 except WebSocketDisconnect:
                     raise
                 except Exception as exc:
-                    print(f"WS msg error ({username}): {exc}")
+                    log.warning("WS ошибка обработки (%s): %s", username, exc)
 
         except WebSocketDisconnect:
             pass
@@ -684,6 +754,7 @@ def register_ws_routes(app: FastAPI):
                 pass
             except Exception:
                 pass
+            _ws_meta.pop(id(websocket), None)
             if config.online.get(username) is websocket:
                 config.online.pop(username, None)
                 config.user_stats.pop(username, None)
@@ -692,8 +763,8 @@ def register_ws_routes(app: FastAPI):
                 now_off = time.time()
                 try:
                     await config.run_db(db.touch_user_activity, username)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.debug("Не удалось обновить время активности при отключении (%s): %s", username, exc)
                 await _leave_all_group_calls(username)
                 await broadcast({
                     "type": "presence",

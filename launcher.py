@@ -25,6 +25,9 @@ import config
 import db
 import remote_desktop
 import security
+import win_audio
+
+log = config.get_logger("catty.launcher")
 
 _host_window: Any = None
 _call_window: Any = None
@@ -33,6 +36,7 @@ _popup_window: Any = None
 _popup_loaded = threading.Event()
 _popup_lock = threading.Lock()
 _pending_popup_payload: dict | None = None
+_last_popup_show_at = 0.0
 _host_allow_close = False
 _host_tray_icon: Any = None
 
@@ -41,6 +45,132 @@ _webview_ready_ev = threading.Event()
 
 _host_reveal_lock = threading.Lock()
 _host_revealed_once = False
+_secondary_loaded_lock = threading.Lock()
+_secondary_loaded_once = False
+_secondary_urls: tuple[str, str] = ("", "")
+_cached_splash_logo_b64: str | None = None
+
+
+def _get_splash_logo_data_uri() -> str:
+    global _cached_splash_logo_b64
+    if _cached_splash_logo_b64 is not None:
+        return _cached_splash_logo_b64
+    try:
+        import base64
+        import io
+
+        from PIL import Image
+
+        ico_candidates = [
+            config.resource_path(os.path.join("static", "catty_logo.png")),
+            config.resource_path("icon.ico"),
+        ]
+        ico_path = next((p for p in ico_candidates if os.path.isfile(p)), None)
+        if ico_path:
+            im = Image.open(ico_path).convert("RGBA").resize((96, 96), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", optimize=True)
+            _cached_splash_logo_b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+            return _cached_splash_logo_b64
+    except Exception as exc:
+        log.debug("Не удалось подготовить иконку для встроенного splash: %s", exc)
+    _cached_splash_logo_b64 = ""
+    return ""
+
+
+def _build_host_splash_html(palette: dict[str, str], version: str = "2.6.3") -> str:
+    import html as _html
+
+    bg = _html.escape(palette.get("bg_canvas", "#0b1120"))
+    surface = _html.escape(palette.get("bg_surface", "#1a253b"))
+    border = _html.escape(palette.get("border", "#26354f"))
+    tp = _html.escape(palette.get("text_primary", "#f1f5f9"))
+    tm = _html.escape(palette.get("text_muted", "#94a3b8"))
+    accent = _html.escape(palette.get("accent", "#3b82f6"))
+    ver = _html.escape(version)
+    logo_uri = _get_splash_logo_data_uri()
+    logo_html = (
+        f'<img src="{logo_uri}" alt="Catty" style="width:100%;height:100%;object-fit:cover;display:block">'
+        if logo_uri
+        else '<span style="font-size:40px;line-height:1">🐱</span>'
+    )
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Catty (Хост)</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}}
+html,body{{height:100vh;overflow:hidden;background:{bg};color:{tp};display:flex;align-items:center;justify-content:center}}
+.wrap{{display:flex;flex-direction:column;align-items:center;gap:14px;padding:34px 40px 30px;border-radius:26px;background:{surface};border:1px solid {border};box-shadow:0 24px 64px rgba(0,0,0,.45),0 0 42px {accent}26;min-width:min(320px,88vw);text-align:center}}
+.shell{{position:relative;width:96px;height:96px;display:flex;align-items:center;justify-content:center}}
+.orbit{{position:absolute;inset:-6px;border-radius:30px;border:2px solid transparent;border-top-color:{accent};border-right-color:{accent}55;animation:spin 1.3s linear infinite}}
+.icon{{width:88px;height:88px;border-radius:24px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1);background:{bg};display:flex;align-items:center;justify-content:center}}
+.title{{font-size:21px;font-weight:800;letter-spacing:-.35px}}
+.bar{{width:184px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative;margin-top:2px}}
+.bar::after{{content:"";position:absolute;top:0;bottom:0;left:-45%;width:45%;border-radius:999px;background:{accent};animation:slide 1.1s ease-in-out infinite}}
+.status{{font-size:12.5px;color:{tm};font-weight:600;min-height:18px}}
+.footer{{font-size:11px;color:{tm};opacity:.8;font-weight:600;margin-top:2px}}
+@keyframes spin{{0%{{transform:rotate(0deg)}}100%{{transform:rotate(360deg)}}}}
+@keyframes slide{{0%{{left:-45%}}100%{{left:105%}}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell"><div class="orbit"></div><div class="icon">{logo_html}</div></div>
+  <div class="title">Catty Messenger</div>
+  <div class="bar"></div>
+  <div class="status">Загрузка интерфейса...</div>
+  <div class="footer">v{ver} · Simbi4ot</div>
+</div>
+</body>
+</html>"""
+
+
+def _clean_exit_host(code: int = 0):
+    import logging
+
+    try:
+        win_audio.stop_call_ducking()
+        remote_desktop.release_all_inputs()
+    except Exception:
+        pass
+    try:
+        logging.shutdown()
+    except Exception:
+        pass
+    os._exit(code)
+
+
+def _load_secondary_host_windows():
+    global _secondary_loaded_once
+    with _secondary_loaded_lock:
+        if _secondary_loaded_once or _host_allow_close:
+            return
+        _secondary_loaded_once = True
+        call_url, popup_url = _secondary_urls
+    cw = _call_window
+    if cw is not None and call_url and hasattr(cw, "load_url"):
+        try:
+            cw.load_url(call_url)
+        except Exception as exc:
+            log.debug("Не удалось предзагрузить окно звонка: %s", exc)
+    pw = _popup_window
+    if pw is not None and popup_url and hasattr(pw, "load_url"):
+        try:
+            pw.load_url(popup_url)
+        except Exception as exc:
+            log.debug("Не удалось предзагрузить popup-окно: %s", exc)
+
+
+def _reveal_host_window(reason: str = "ready"):
+    global _host_revealed_once
+    with _host_reveal_lock:
+        if _host_revealed_once or _host_allow_close:
+            return
+        _host_revealed_once = True
+    log.debug("Готовность главного окна Хоста (%s)", reason)
+    threading.Timer(0.25, _load_secondary_host_windows).start()
 
 
 def _warmup_webview_async():
@@ -70,6 +200,22 @@ def _get_webview_module(timeout: float = 10.0):
 
 
 def _get_popup_screen_xy(w_px: int = 370, h_px: int = 122) -> tuple[int, int]:
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            windll = getattr(ctypes, "windll", None)
+            user32 = getattr(windll, "user32", None) if windll is not None else None
+            if user32 is not None:
+                rect = wintypes.RECT()
+                if user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+                    return max(16, int(rect.right) - w_px - 18), max(16, int(rect.bottom) - h_px - 16)
+                sw = int(user32.GetSystemMetrics(0))
+                sh = int(user32.GetSystemMetrics(1))
+                return max(16, sw - w_px - 18), max(16, sh - h_px - 56)
+        except Exception as exc:
+            log.debug("Не удалось получить координаты области уведомления Win32: %s", exc)
     try:
         import webview
         screens = getattr(webview, "screens", None) or []
@@ -77,24 +223,37 @@ def _get_popup_screen_xy(w_px: int = 370, h_px: int = 122) -> tuple[int, int]:
             sw = int(getattr(screens[0], "width", 1920) or 1920)
             sh = int(getattr(screens[0], "height", 1080) or 1080)
             return max(16, sw - w_px - 18), max(16, sh - h_px - 56)
-    except Exception:
-        pass
-    if sys.platform.startswith("win"):
-        try:
-            import ctypes
-            windll = getattr(ctypes, "windll", None)
-            user32 = getattr(windll, "user32", None) if windll is not None else None
-            if user32 is not None:
-                sw = int(user32.GetSystemMetrics(0))
-                sh = int(user32.GetSystemMetrics(1))
-                return max(16, sw - w_px - 18), max(16, sh - h_px - 56)
-        except Exception:
-            pass
+    except Exception as exc:
+        log.debug("Не удалось получить размеры экрана webview для popup: %s", exc)
     return 1520, 900
 
 
-def _hide_popup_window():
+def _apply_win32_popup_topmost_noactivate() -> None:
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        user32 = getattr(windll, "user32", None) if windll is not None else None
+        if user32 is None:
+            return
+        hwnd = int(user32.FindWindowW(None, "Catty Уведомление") or 0)
+        if not hwnd:
+            return
+        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+    except Exception as exc:
+        log.debug("Не удалось закрепить popup поверх окон без фокуса: %s", exc)
+
+
+def _hide_popup_window(force: bool = False):
     global _pending_popup_payload
+    if not force:
+        with _popup_lock:
+            elapsed = time.monotonic() - _last_popup_show_at
+        if elapsed < 0.6:
+            return
     with _popup_lock:
         _pending_popup_payload = None
     pw = _popup_window
@@ -103,11 +262,12 @@ def _hide_popup_window():
     try:
         if hasattr(pw, "hide"):
             pw.hide()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Ошибка скрытия popup-окна: %s", exc)
 
 
 def _show_call_window(title: str = "Catty — Звонок"):
+    _load_secondary_host_windows()
     cw = _call_window
     if not cw or _host_allow_close:
         return
@@ -118,8 +278,8 @@ def _show_call_window(title: str = "Catty — Звонок"):
             cw.show()
         if hasattr(cw, "restore"):
             cw.restore()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Ошибка показа окна звонка: %s", exc)
 
 
 def _hide_call_window():
@@ -129,23 +289,26 @@ def _hide_call_window():
     try:
         if hasattr(cw, "hide"):
             cw.hide()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Ошибка скрытия окна звонка: %s", exc)
 
 
-def _show_popup_window(payload: dict, retry_left: int = 4):
-    global _pending_popup_payload
+def _show_popup_window(payload: dict, retry_left: int = 12):
+    global _pending_popup_payload, _last_popup_show_at
+    _load_secondary_host_windows()
     pw = _popup_window
     if not pw or _host_allow_close:
         return
     with _popup_lock:
         _pending_popup_payload = payload
+        _last_popup_show_at = time.monotonic()
     try:
         x, y = _get_popup_screen_xy()
         if hasattr(pw, "move"):
             pw.move(x, y)
         if hasattr(pw, "show"):
             pw.show()
+        _apply_win32_popup_topmost_noactivate()
         js_arg = json.dumps(payload, ensure_ascii=False)
         ok = False
         if hasattr(pw, "evaluate_js"):
@@ -160,8 +323,9 @@ def _show_popup_window(payload: dict, retry_left: int = 4):
                     cur = _pending_popup_payload
                 if cur == payload:
                     _show_popup_window(payload, retry_left - 1)
-            threading.Timer(0.18, _retry).start()
-    except Exception:
+            threading.Timer(0.2, _retry).start()
+    except Exception as exc:
+        log.debug("Повтор показа popup-окна (%s осталось=%d): %s", type(exc).__name__, retry_left, exc)
         if retry_left > 0:
             def _retry_err():
                 with _popup_lock:
@@ -196,6 +360,7 @@ def _shutdown_host_window():
     global _host_allow_close, _host_tray_icon, _host_window, _call_window, _popup_window
     _host_allow_close = True
     try:
+        win_audio.stop_call_ducking()
         remote_desktop.release_all_inputs()
     except Exception:
         pass
@@ -241,7 +406,7 @@ def _shutdown_host_window():
             w.destroy()
         except Exception:
             pass
-    threading.Timer(0.65, lambda: os._exit(0)).start()
+    threading.Timer(0.65, lambda: _clean_exit_host(0)).start()
 
 
 def _do_minimize_host_window():
@@ -265,6 +430,7 @@ def register_host_ui_hooks():
         "minimize_host_window": _do_minimize_host_window,
         "restore_host_window": _restore_host_window,
         "shutdown_host_window": _shutdown_host_window,
+        "reveal_host_window": _reveal_host_window,
         "show_popup_window": _show_popup_window,
         "hide_popup_window": _hide_popup_window,
         "show_call_window": _show_call_window,
@@ -434,21 +600,29 @@ def _verify_host_cert_tofu(host: str, port: int) -> tuple[str, str]:
     cert_sha256, spki_b64 = security.get_cert_fingerprints(der_cert)
     if not cert_sha256:
         return ("", "")
-    existing = security.get_trusted_host_pin(host)
+    existing = security.get_trusted_host_pin(host, port=port)
     if not existing:
-        security.save_trusted_host_pin(host, cert_sha256, spki_b64)
+        security.save_trusted_host_pin(host, cert_sha256, spki_b64, port=port)
         return (cert_sha256, spki_b64)
     old_fp = str(existing.get("cert_sha256") or "").upper()
-    if old_fp == cert_sha256:
-        if spki_b64 and not existing.get("spki_b64"):
-            security.save_trusted_host_pin(host, cert_sha256, spki_b64)
-        return (cert_sha256, spki_b64 or str(existing.get("spki_b64") or ""))
+    saved_spki = str(existing.get("spki_b64") or "")
+    spki_mismatch = bool(saved_spki and spki_b64 and saved_spki != spki_b64)
+    if old_fp == cert_sha256 and not spki_mismatch:
+        if spki_b64 and not saved_spki:
+            security.save_trusted_host_pin(host, cert_sha256, spki_b64, port=port)
+        return (cert_sha256, spki_b64 or saved_spki)
 
     old_short = security.format_fingerprint_short(old_fp)
     new_short = security.format_fingerprint_short(cert_sha256)
-    confirmed = messagebox.askyesno(
+    reason_line = (
+        "Открытый ключ (SPKI) сервера не совпал с сохранённым!\n\n"
+        if spki_mismatch and old_fp == cert_sha256
+        else ""
+    )
+    confirmed = _native_confirm(
         "Изменился сертификат Хоста",
         f"Сертификат сервера {host}:{port} изменился!\n\n"
+        f"{reason_line}"
         f"Прежний отпечаток: {old_short}\n"
         f"Новый отпечаток:   {new_short}\n\n"
         "Это нормально, если Хост переустановил Windows, сменил сетевой адаптер Radmin VPN или перегенерировал ключи.\n\n"
@@ -456,7 +630,7 @@ def _verify_host_cert_tofu(host: str, port: int) -> tuple[str, str]:
     )
     if not confirmed:
         return ("REJECTED", "")
-    security.save_trusted_host_pin(host, cert_sha256, spki_b64)
+    security.save_trusted_host_pin(host, cert_sha256, spki_b64, port=port)
     return (cert_sha256, spki_b64)
 
 
@@ -507,11 +681,13 @@ def _pinned_https_get(url: str, expected_sha256: str, timeout: float = 5.0, max_
                 pass
 
 
-def _pinned_https_download(url: str, dest_path: str, expected_sha256: str, timeout: float = 120.0):
+def _pinned_https_download(url: str, dest_path: str, expected_sha256: str, timeout: float = 120.0) -> str:
     resp = _open_pinned_https_response(url, expected_sha256, timeout=timeout)
+    header_sha = ""
     try:
         if resp.status >= 400:
             raise RuntimeError(f"HTTP {resp.status}")
+        header_sha = str(resp.getheader("X-Catty-Sha256") or "").strip().lower()
         with open(dest_path, "wb") as out:
             while True:
                 chunk = resp.read(256 * 1024)
@@ -529,13 +705,18 @@ def _pinned_https_download(url: str, dest_path: str, expected_sha256: str, timeo
                 conn.close()
             except Exception:
                 pass
+    return header_sha
 
 
 def start_host(root, auto_launched: bool = False, host_port: int | None = None):
-    global _host_window, _call_window, _popup_window, _host_allow_close, _host_tray_icon, _host_revealed_once
+    global _host_window, _call_window, _popup_window, _host_allow_close, _host_tray_icon
+    global _host_revealed_once, _secondary_loaded_once, _secondary_urls
+    win_audio.configure_process_context(is_host=True)
     config.runtime_state["host_switch_mode_requested"] = False
     with _host_reveal_lock:
         _host_revealed_once = False
+    with _secondary_loaded_lock:
+        _secondary_loaded_once = False
     _warmup_webview_async()
     if root is not None:
         try:
@@ -546,6 +727,10 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
             pass
 
     prefs = config._load_launcher_prefs()
+    host_theme_pal = config._resolve_splash_palette(
+        str((prefs.get("host_theme") or {}).get("theme") or "midnight"),
+        str((prefs.get("host_theme") or {}).get("accent") or ""),
+    )
     if host_port is not None and config._is_valid_port_num(host_port):
         https_port = int(host_port)
     elif prefs.get("host_port_saved") and config._is_valid_port_num(prefs.get("host_port")):
@@ -631,7 +816,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
     threading.Thread(target=_run_servers, daemon=True).start()
     http_ok = _wait_port("127.0.0.1", http_port, timeout=5.0)
     https_ok = _wait_port("127.0.0.1", https_port, timeout=5.0)
-    time.sleep(0.08)
+    time.sleep(0.05)
 
     if server_error or not (http_ok and https_ok):
         _native_alert(
@@ -647,6 +832,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
     if os.name == "nt":
         _wv2_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
         for _flag in (
+            "--autoplay-policy=no-user-gesture-required",
             "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding",
@@ -662,12 +848,10 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
 
     wd = os.path.join(db.APP_DATA, "webview_data")
     os.makedirs(wd, exist_ok=True)
-    host_theme_pal = config._resolve_splash_palette(
-        str((prefs.get("host_theme") or {}).get("theme") or "midnight"),
-        str((prefs.get("host_theme") or {}).get("accent") or ""),
-    )
+    host_url = f"http://127.0.0.1:{http_port}"
     host_x, host_y, host_w, host_h = config._get_centered_host_rect(1100, 750)
     host_win_kwargs: dict[str, Any] = {"width": host_w, "height": host_h}
+    use_inline_splash = False
     try:
         cw_params = inspect.signature(webview.create_window).parameters
         if "x" in cw_params and "y" in cw_params:
@@ -675,10 +859,21 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
             host_win_kwargs["y"] = host_y
         if "background_color" in cw_params:
             host_win_kwargs["background_color"] = host_theme_pal["bg_canvas"]
+        if "html" in cw_params:
+            use_inline_splash = True
     except Exception:
         pass
-    win = webview.create_window("Catty (Хост)", f"http://127.0.0.1:{http_port}", **host_win_kwargs)
+    if use_inline_splash:
+        host_win_kwargs["html"] = _build_host_splash_html(host_theme_pal, version=config.APP_VERSION)
+        win = webview.create_window("Catty (Хост)", **host_win_kwargs)
+    else:
+        win = webview.create_window("Catty (Хост)", host_url, **host_win_kwargs)
     _host_window = win
+
+    _secondary_urls = (
+        f"{host_url}/?call_win=1",
+        f"{host_url}/host/popup_view",
+    )
 
     _call_window_loaded.clear()
     try:
@@ -691,7 +886,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
         ):
             if k_opt in cw_sig2:
                 ck[k_opt] = v_opt
-        cwin = webview.create_window("Catty — Звонок", f"http://127.0.0.1:{http_port}/?call_win=1", **ck)
+        cwin = webview.create_window("Catty — Звонок", "about:blank", **ck)
         _call_window = cwin
 
         def _on_call_win_loaded():
@@ -738,7 +933,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
         ):
             if k_opt in cw_sig:
                 pk[k_opt] = v_opt
-        pwin = webview.create_window("Catty Уведомление", f"http://127.0.0.1:{http_port}/host/popup_view", **pk)
+        pwin = webview.create_window("Catty Уведомление", "about:blank", **pk)
         _popup_window = pwin
 
         def _on_popup_loaded():
@@ -746,12 +941,12 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
             with _popup_lock:
                 pending = _pending_popup_payload
             if pending is not None and not _host_allow_close:
-                threading.Timer(0.02, lambda: _show_popup_window(pending, 2)).start()
+                threading.Timer(0.02, lambda: _show_popup_window(pending, 6)).start()
 
         def _on_popup_closing():
             if _host_allow_close:
                 return True
-            threading.Timer(0.01, _hide_popup_window).start()
+            threading.Timer(0.01, lambda: _hide_popup_window(force=True)).start()
             return False
 
         try:
@@ -819,6 +1014,12 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
             _host_tray_icon = None
 
     def _init_secondary_host_ui(*_args):
+        if use_inline_splash and _host_window is not None and hasattr(_host_window, "load_url"):
+            try:
+                _host_window.load_url(host_url)
+            except Exception as exc:
+                log.debug("Не удалось загрузить основной URL в окне Хоста: %s", exc)
+        threading.Timer(3.5, lambda: _reveal_host_window("start_fallback")).start()
         time.sleep(0.35)
         if _host_allow_close:
             return
@@ -865,7 +1066,7 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
                     )
             except Exception:
                 pass
-            sys.exit(0)
+        _clean_exit_host(0)
 
 
 def _safe_extract_zip(zip_path: str, dest_dir: str):
@@ -963,7 +1164,8 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
         if pkg_mode == "onedir":
             tmp_zip = os.path.join(tmp_dir, f"Catty_update_{pid}.zip")
             unpack_dir = os.path.join(tmp_dir, f"catty_unpack_{pid}")
-            _pinned_https_download(f"{origin}/updates/download", tmp_zip, expected_sha256=pinned_sha256, timeout=120.0)
+            hdr_sha = _pinned_https_download(f"{origin}/updates/download", tmp_zip, expected_sha256=pinned_sha256, timeout=120.0)
+            check_sha = expected_sha or hdr_sha
             if not os.path.isfile(tmp_zip) or os.path.getsize(tmp_zip) < 100 * 1024:
                 try:
                     os.remove(tmp_zip)
@@ -971,7 +1173,7 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
                     pass
                 messagebox.showerror("Обновление", "Не удалось скачать корректный архив обновления от Хоста.")
                 return False
-            if expected_sha and config._file_sha256(tmp_zip).lower() != expected_sha:
+            if check_sha and config._file_sha256(tmp_zip).lower() != check_sha:
                 try:
                     os.remove(tmp_zip)
                 except OSError:
@@ -1025,9 +1227,26 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
                 return True
 
             install_dir = os.path.join(db.APP_DATA, "app")
-            if os.path.exists(install_dir):
-                shutil.rmtree(install_dir, ignore_errors=True)
-            shutil.copytree(src_root, install_dir)
+            backup_dir = install_dir + ".bak"
+            if os.path.exists(backup_dir):
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            moved_old = False
+            try:
+                if os.path.exists(install_dir):
+                    os.replace(install_dir, backup_dir)
+                    moved_old = True
+                shutil.copytree(src_root, install_dir)
+            except Exception:
+                if moved_old and os.path.exists(backup_dir):
+                    if os.path.exists(install_dir):
+                        shutil.rmtree(install_dir, ignore_errors=True)
+                    try:
+                        os.replace(backup_dir, install_dir)
+                    except OSError as exc:
+                        log.warning("Не удалось восстановить резервную копию %s: %s", backup_dir, exc)
+                raise
+            if moved_old and os.path.exists(backup_dir):
+                shutil.rmtree(backup_dir, ignore_errors=True)
             shutil.rmtree(unpack_dir, ignore_errors=True)
             try:
                 os.remove(tmp_zip)
@@ -1046,7 +1265,8 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
             return True
 
         new_exe = os.path.join(tmp_dir, f"Catty_update_{pid}.exe")
-        _pinned_https_download(f"{origin}/updates/download", new_exe, expected_sha256=pinned_sha256, timeout=60.0)
+        hdr_sha = _pinned_https_download(f"{origin}/updates/download", new_exe, expected_sha256=pinned_sha256, timeout=60.0)
+        check_sha = expected_sha or hdr_sha
         if not os.path.isfile(new_exe) or os.path.getsize(new_exe) < 100 * 1024:
             try:
                 os.remove(new_exe)
@@ -1054,7 +1274,7 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
                 pass
             messagebox.showerror("Обновление", "Не удалось скачать корректный Catty.exe от Хоста.")
             return False
-        if expected_sha and config._file_sha256(new_exe).lower() != expected_sha:
+        if check_sha and config._file_sha256(new_exe).lower() != check_sha:
             try:
                 os.remove(new_exe)
             except OSError:
@@ -1082,7 +1302,8 @@ def _try_self_update_from_host(origin: str, pinned_sha256: str = "") -> bool:
 
         subprocess.Popen(["cmd.exe", "/c", bat_path], close_fds=True, **config._win_subprocess_kwargs())
         return True
-    except Exception:
+    except Exception as exc:
+        log.warning("Ошибка автообновления от Хоста (%s): %s", origin, exc)
         return False
 
 
@@ -1097,8 +1318,8 @@ def _discover_host_port_udp(host: str, timeout: float = 0.4) -> int | None:
             p = int(info.get("port", 0))
             if config._is_valid_port_num(p):
                 return p
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("UDP-обнаружение порта Хоста (%s) не сработало: %s", host, exc)
     finally:
         try:
             sock.close()
@@ -1257,9 +1478,10 @@ def _install_host_cert_windows(host: str, port: int) -> tuple[bool, str]:
             msg = (proc.stderr or proc.stdout or "").strip()
             return False, f"Windows вернула ошибку при установке сертификата:\n{msg}"
         return False, "Автоматическая установка сертификата поддерживается только на Windows."
-    except Exception as e:
+    except Exception as exc:
+        log.warning("Ошибка установки сертификата Хоста (%s:%s): %s", host, port, exc)
         return False, (
-            f"Антивирус или сеть заблокировали скачивание сертификата ({e}).\n\n"
+            f"Антивирус или сеть заблокировали скачивание сертификата ({exc}).\n\n"
             f"Для Касперского: Настройки → Настройки сети → Проверка защищённых соединений → "
             f"Доверенные адреса → добавьте IP {host}, а сеть Radmin VPN отметьте как Доверенную."
         )
@@ -1735,9 +1957,11 @@ def start_client(root, remember_choice: bool = False, preset_ip: str = "", auto_
         if spki_b64:
             args.append(f"--ignore-certificate-errors-spki-list={spki_b64}")
         else:
+            log.warning("SPKI-отпечаток сертификата Хоста %s пуст — используется fallback --ignore-certificate-errors", origin)
             args.append("--ignore-certificate-errors")
         args.extend([
             f"--unsafely-treat-insecure-origin-as-secure={origin}",
+            "--autoplay-policy=no-user-gesture-required",
             "--use-fake-ui-for-media-stream",
             "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
             "--disable-background-timer-throttling",
@@ -1745,13 +1969,18 @@ def start_client(root, remember_choice: bool = False, preset_ip: str = "", auto_
             "--disable-backgrounding-occluded-windows",
             "--disable-popup-blocking",
         ])
-        subprocess.Popen(args)
+        proc = subprocess.Popen(args)
+        win_audio.configure_process_context(is_host=False, browser_pid=proc.pid, browser_exe=browser)
     else:
+        win_audio.configure_process_context(is_host=False)
         webbrowser.open(url)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
+        win_audio.stop_call_ducking()
         remote_desktop.release_all_inputs()
+    finally:
+        win_audio.stop_call_ducking()
     sys.exit(0)
     return True
 
@@ -1795,8 +2024,8 @@ def _sync_install_metadata(install_dir: str, ver: str, build_str: str, target_ex
                 winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, install_dir)
                 winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, f"{target_exe},0")
                 winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'"{target_exe}" --uninstall "{install_dir}"')
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("Не удалось синхронизировать метаданные установки: %s", exc)
 
 
 def _run_installed_uninstaller(explicit_dir: str = ""):
@@ -1877,8 +2106,8 @@ def _run_installed_uninstaller(explicit_dir: str = ""):
             info_path = os.path.join(db.APP_DATA, "install_info.json")
             if not del_data and os.path.isfile(info_path):
                 os.remove(info_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Ошибка при удалении ярлыков/реестра: %s", exc)
 
         if os.name == "nt":
             pid = os.getpid()
@@ -1978,8 +2207,8 @@ def run_launcher():
     try:
         icon_path = config.resource_path("icon.ico")
         root.iconbitmap(icon_path)
-    except Exception as e:
-        print("Иконка окна не загружена:", e)
+    except Exception as exc:
+        log.warning("Иконка окна не загружена: %s", exc)
 
     root.geometry("485x485")
     root.resizable(False, False)

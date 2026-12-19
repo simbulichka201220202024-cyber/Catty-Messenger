@@ -3622,9 +3622,9 @@ kbd.catty-kbd {
   word-break: break-all;
 }
 
-/* --- Host Network Info Banner inside unified window --- */
+/* --- Host Network Info Banner inside Admin Panel --- */
 .host-ip-banner {
-  margin: 8px 10px 0;
+  margin: 0 0 12px;
   padding: 8px 10px;
   border-radius: 12px;
   background: var(--bg-surface);

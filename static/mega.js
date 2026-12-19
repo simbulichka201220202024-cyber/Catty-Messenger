@@ -439,6 +439,11 @@ function _readCallAudioSettings() {
     const n = parseInt(raw || String(defNum), 10);
     return Number.isFinite(n) ? n : defNum;
   };
+  const screenAudioMode = getVal(
+    'screen-audio-mode-select',
+    'catty_screen_audio_mode',
+    cattyGetScopedItem('catty_screen_audio_aec') === '0' ? 'browser_pure' : 'wasapi_pure'
+  );
   return {
     noiseMode: getVal('noise-suppression-select', 'catty_noise_mode', 'rnnoise'),
     manualNoiseAggr: getInt('manual-noise-level', 'catty_manual_noise_aggr', 100),
@@ -447,6 +452,12 @@ function _readCallAudioSettings() {
     videoQuality: getVal('video-quality-select', 'catty_video_quality', 'auto_balance'),
     screenQuality: getVal('screen-quality-select', 'catty_screen_quality', 'auto_balance'),
     audioQuality: getVal('audio-quality-select', 'catty_audio_quality', 'auto'),
+    screenAudioMode,
+    screenAudioAec: screenAudioMode === 'browser_aec',
+    callDuckingEnabled: saveCalls && $('call-ducking-toggle')
+      ? Boolean($('call-ducking-toggle').checked)
+      : (cattyGetScopedItem('catty_call_ducking_enabled') === '1'),
+    callDuckingLevel: Math.max(0, Math.min(100, getInt('call-ducking-level', 'catty_call_ducking_level', 50))),
     speakerId: saveCalls ? ((typeof selectedSpeakerId !== 'undefined' && selectedSpeakerId) || cattyGetScopedItem('catty_speaker_id') || '') : (cattyGetScopedItem('catty_speaker_id') || ''),
     micId: saveCalls ? ((typeof currentMicId !== 'undefined' && currentMicId) || cattyGetScopedItem('catty_mic_id') || '') : (cattyGetScopedItem('catty_mic_id') || ''),
     camId: saveCalls ? ((typeof currentCamId !== 'undefined' && currentCamId) || cattyGetScopedItem('catty_cam_id') || '') : (cattyGetScopedItem('catty_cam_id') || ''),
@@ -613,19 +624,75 @@ function applyCollectedUserSettings(bundle) {
           cattySetScopedItem('catty_audio_quality', ac.audioQuality, 'calls');
           if ($('audio-quality-select')) $('audio-quality-select').value = ac.audioQuality;
         }
+        if (ac.screenAudioMode) {
+          const validModes = ['wasapi_pure', 'wasapi_force', 'browser_pure', 'browser_aec'];
+          const modeVal = validModes.includes(ac.screenAudioMode) ? ac.screenAudioMode : 'wasapi_pure';
+          cattySetScopedItem('catty_screen_audio_mode', modeVal, 'calls');
+          cattySetScopedItem('catty_screen_audio_aec', modeVal === 'browser_aec' ? '1' : '0', 'calls');
+          if ($('screen-audio-mode-select')) $('screen-audio-mode-select').value = modeVal;
+        } else if (ac.screenAudioAec !== undefined) {
+          const on = ac.screenAudioAec === true || ac.screenAudioAec === '1';
+          const modeVal = on ? 'browser_aec' : 'wasapi_pure';
+          cattySetScopedItem('catty_screen_audio_mode', modeVal, 'calls');
+          cattySetScopedItem('catty_screen_audio_aec', on ? '1' : '0', 'calls');
+          if ($('screen-audio-mode-select')) $('screen-audio-mode-select').value = modeVal;
+        }
+        if (ac.callDuckingEnabled !== undefined) {
+          const dOn = Boolean(ac.callDuckingEnabled);
+          cattySetScopedItem('catty_call_ducking_enabled', dOn ? '1' : '0', 'calls');
+          if ($('call-ducking-toggle')) $('call-ducking-toggle').checked = dOn;
+        }
+        if (typeof ac.callDuckingLevel === 'number' && !isNaN(ac.callDuckingLevel)) {
+          const dLvl = Math.max(0, Math.min(100, Math.round(ac.callDuckingLevel)));
+          cattySetScopedItem('catty_call_ducking_level', String(dLvl), 'calls');
+          if ($('call-ducking-level')) $('call-ducking-level').value = String(dLvl);
+          if ($('call-ducking-val')) $('call-ducking-val').textContent = String(dLvl);
+        }
+        const pendingDevices = {};
         if (typeof ac.speakerId === 'string') {
-          cattySetScopedItem('catty_speaker_id', ac.speakerId, 'calls');
-          if (typeof selectedSpeakerId !== 'undefined') selectedSpeakerId = ac.speakerId || null;
+          if (!ac.speakerId) {
+            cattySetScopedItem('catty_speaker_id', '', 'calls');
+            if (typeof selectedSpeakerId !== 'undefined') selectedSpeakerId = null;
+          } else {
+            pendingDevices.audiooutput = ac.speakerId;
+          }
         }
         if (typeof ac.micId === 'string') {
-          cattySetScopedItem('catty_mic_id', ac.micId, 'calls');
-          if (typeof currentMicId !== 'undefined') currentMicId = ac.micId || null;
+          if (!ac.micId) {
+            cattySetScopedItem('catty_mic_id', '', 'calls');
+            if (typeof currentMicId !== 'undefined') currentMicId = null;
+          } else {
+            pendingDevices.audioinput = ac.micId;
+          }
         }
         if (typeof ac.camId === 'string') {
-          cattySetScopedItem('catty_cam_id', ac.camId, 'calls');
-          if (typeof currentCamId !== 'undefined') currentCamId = ac.camId || null;
+          if (!ac.camId) {
+            cattySetScopedItem('catty_cam_id', '', 'calls');
+            if (typeof currentCamId !== 'undefined') currentCamId = null;
+          } else {
+            pendingDevices.videoinput = ac.camId;
+          }
+        }
+        if (Object.keys(pendingDevices).length && navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+          navigator.mediaDevices.enumerateDevices().then((devs) => {
+            if (!Array.isArray(devs) || !devs.length) return;
+            if (pendingDevices.audiooutput && devs.some((d) => d.kind === 'audiooutput' && d.deviceId === pendingDevices.audiooutput)) {
+              cattySetScopedItem('catty_speaker_id', pendingDevices.audiooutput, 'calls');
+              if (typeof selectedSpeakerId !== 'undefined') selectedSpeakerId = pendingDevices.audiooutput;
+            }
+            if (pendingDevices.audioinput && devs.some((d) => d.kind === 'audioinput' && d.deviceId === pendingDevices.audioinput)) {
+              cattySetScopedItem('catty_mic_id', pendingDevices.audioinput, 'calls');
+              if (typeof currentMicId !== 'undefined') currentMicId = pendingDevices.audioinput;
+            }
+            if (pendingDevices.videoinput && devs.some((d) => d.kind === 'videoinput' && d.deviceId === pendingDevices.videoinput)) {
+              cattySetScopedItem('catty_cam_id', pendingDevices.videoinput, 'calls');
+              if (typeof currentCamId !== 'undefined') currentCamId = pendingDevices.videoinput;
+            }
+          }).catch(() => {});
         }
         if (typeof updateManualNoiseSliderVisibility === 'function') updateManualNoiseSliderVisibility();
+        if (typeof updateCallDuckingSliderVisibility === 'function') updateCallDuckingSliderVisibility();
+        if (typeof syncCallAudioDuckingState === 'function') syncCallAudioDuckingState();
       } catch (e) {}
     }
     if (bundle.pinCfg && typeof cattyPin !== 'undefined' && bundle.pinCfg.hash && bundle.pinCfg.salt) {
@@ -926,15 +993,21 @@ function showFloatingMsgToast({ title, body, avatar, icon, tag, kind, targetId }
   setTimeout(dismiss, 4500);
 }
 
-function showFloatingCallPopup(caller, callType = 'audio') {
+function showFloatingCallPopup(caller, callType = 'audio', opts = {}) {
   if (window.IS_CALL_WINDOW) return;
   if (typeof isAppLocked !== 'undefined' && isAppLocked) return;
-  if (!caller || (typeof me === 'string' && caller === me)) return;
+  const isGroupCall = opts && opts.kind === 'group_call' && opts.groupId;
+  const peerKey = (opts && opts.peerUsername) || caller;
+  if (!isGroupCall && (!peerKey || (typeof me === 'string' && peerKey === me))) return;
   if (typeof isOutgoingCallOrActive === 'function' && isOutgoingCallOrActive()) return;
   if ((typeof pc !== 'undefined' && pc) || (typeof groupCallId !== 'undefined' && groupCallId !== null)) return;
   hideFloatingCallPopup(false);
-  const avUrl = _resolvePopupAvatar('dm', caller, caller);
-  const sub = callType === 'video' ? 'Входящий видеозвонок...' : 'Входящий аудиозвонок...';
+  const avUrl = isGroupCall
+    ? _resolvePopupAvatar('group', opts.groupId, peerKey)
+    : _resolvePopupAvatar('dm', peerKey, peerKey);
+  const titleText = isGroupCall ? (opts.groupName || caller || 'Групповой звонок') : (caller || 'Звонок');
+  const typeLabel = callType === 'video' ? 'Входящий видеозвонок...' : 'Входящий аудиозвонок...';
+  const sub = isGroupCall && caller ? `${caller}: ${typeLabel}` : typeLabel;
 
   const stack = _getToastStack();
   const card = document.createElement('div');
@@ -946,17 +1019,17 @@ function showFloatingCallPopup(caller, callType = 'audio') {
   if (avUrl && typeof mediaUrl === 'function') {
     const img = document.createElement('img');
     img.src = mediaUrl(avUrl);
-    img.onerror = () => { av.textContent = _firstGlyph(caller, 'C').toUpperCase(); };
+    img.onerror = () => { av.textContent = _firstGlyph(titleText, 'C').toUpperCase(); };
     av.appendChild(img);
   } else {
-    av.textContent = _firstGlyph(caller, 'C').toUpperCase();
+    av.textContent = _firstGlyph(titleText, 'C').toUpperCase();
   }
 
   const info = document.createElement('div');
   info.className = 'catty-toast-info';
   const tt = document.createElement('div');
   tt.className = 'catty-toast-title';
-  tt.textContent = caller || 'Звонок';
+  tt.textContent = titleText;
   const bd = document.createElement('div');
   bd.className = 'catty-toast-body';
   bd.textContent = sub;
@@ -971,7 +1044,11 @@ function showFloatingCallPopup(caller, callType = 'audio') {
   rejBtn.title = 'Отклонить';
   rejBtn.onclick = (e) => {
     e.stopPropagation();
-    if (typeof rejectCall === 'function') rejectCall();
+    if (isGroupCall) {
+      if (typeof dismissGroupIncomingCall === 'function') dismissGroupIncomingCall();
+    } else if (typeof rejectCall === 'function') {
+      rejectCall();
+    }
   };
   const accBtn = document.createElement('button');
   accBtn.type = 'button';
@@ -980,7 +1057,11 @@ function showFloatingCallPopup(caller, callType = 'audio') {
   accBtn.title = 'Принять';
   accBtn.onclick = (e) => {
     e.stopPropagation();
-    if (typeof acceptCall === 'function') acceptCall();
+    if (isGroupCall) {
+      if (typeof acceptGroupIncomingCall === 'function') acceptGroupIncomingCall();
+    } else if (typeof acceptCall === 'function') {
+      acceptCall();
+    }
   };
   act.append(rejBtn, accBtn);
 
@@ -988,28 +1069,29 @@ function showFloatingCallPopup(caller, callType = 'audio') {
   stack.appendChild(card);
 
   if (document.hidden || !document.hasFocus()) {
+    const osPayload = {
+      kind: isGroupCall ? 'group_call' : 'call',
+      title: String(titleText || 'Входящий звонок'),
+      body: sub,
+      avatar: avUrl || '',
+      peer: isGroupCall ? '' : String(caller || ''),
+      group_id: isGroupCall ? Number(opts.groupId) : null,
+      call_type: callType || 'audio',
+    };
     if (_isHostLocalClient() && typeof authHeaders === 'function') {
       fetch('/host/popup/show', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          kind: 'call',
-          title: caller || 'Входящий звонок',
-          body: sub,
-          avatar: avUrl || '',
-          peer: caller || '',
-          call_type: callType || 'audio',
-        }),
+        body: JSON.stringify(osPayload),
       }).catch(() => {});
     } else if (window.CattyRemote?.localAgent?.available && window.CattyRemote.localAgent.role === 'client') {
-      window.CattyRemote.localAgent.showPopup({
-        kind: 'call',
-        title: caller || 'Входящий звонок',
-        body: sub,
-        avatar: avUrl || '',
-        peer: caller || '',
-        call_type: callType || 'audio',
+      window.CattyRemote.localAgent.showPopup(osPayload).then((shown) => {
+        if (!shown && userPrefs.desktopNotify && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification(osPayload.title, { body: osPayload.body, icon: '/favicon.ico' }); } catch (e) {}
+        }
       });
+    } else if (userPrefs.desktopNotify && 'Notification' in window && Notification.permission === 'granted' && !_isHostLocalClient()) {
+      try { new Notification(osPayload.title, { body: osPayload.body, icon: '/favicon.ico' }); } catch (e) {}
     }
   }
 }
@@ -1019,16 +1101,22 @@ function hideFloatingCallPopup(hideHostWin = true) {
   if (existing) existing.remove();
   if (hideHostWin) {
     if (_isHostLocalClient()) {
-      fetch('/host/popup/hide', { method: 'POST' }).catch(() => {});
+      const hdr = (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token)
+        ? { 'X-Catty-Agent-Token': window.CATTY_LOCAL_AGENT.token }
+        : {};
+      fetch('/host/popup/hide?force=1', { method: 'POST', headers: hdr }).catch(() => {});
     } else if (window.CattyRemote?.localAgent?.available && window.CattyRemote.localAgent.role === 'client') {
-      window.CattyRemote.localAgent.hidePopup();
+      window.CattyRemote.localAgent.hidePopup(true);
     }
   }
 }
 
 window.addEventListener('focus', () => {
   if (_isHostLocalClient()) {
-    fetch('/host/popup/hide', { method: 'POST' }).catch(() => {});
+    const hdr = (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token)
+      ? { 'X-Catty-Agent-Token': window.CATTY_LOCAL_AGENT.token }
+      : {};
+    fetch('/host/popup/hide', { method: 'POST', headers: hdr }).catch(() => {});
   } else if (window.CattyRemote?.localAgent?.available && window.CattyRemote.localAgent.role === 'client') {
     window.CattyRemote.localAgent.hidePopup();
   }
@@ -1053,7 +1141,7 @@ function notifyIncomingMessage(title, body, prefKey, senderName = '', kind = 'dm
 
   const displayBody = userPrefs.hideNotifyText ? 'Новое сообщение' : String(body || '').slice(0, 120);
   const avUrl = _resolvePopupAvatar(resolvedKind, resolvedTarget, senderName);
-  const unfocused = document.hidden || !document.hasFocus();
+  const unfocused = document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus());
 
   showFloatingMsgToast({
     title,
@@ -1064,32 +1152,33 @@ function notifyIncomingMessage(title, body, prefKey, senderName = '', kind = 'dm
   });
 
   if (unfocused) {
+    const showWebNotify = () => {
+      if (userPrefs.desktopNotify && 'Notification' in window && Notification.permission === 'granted' && !_isHostLocalClient()) {
+        try {
+          new Notification(title, { body: displayBody, icon: '/favicon.ico' });
+        } catch (e) {}
+      }
+    };
+    const osPayload = {
+      kind: 'message',
+      title: String(title || 'Catty'),
+      body: displayBody,
+      avatar: avUrl || '',
+      peer: resolvedKind === 'dm' ? String(resolvedTarget || '') : '',
+      group_id: resolvedKind === 'group' && resolvedTarget ? Number(resolvedTarget) : null,
+    };
     if (_isHostLocalClient() && typeof authHeaders === 'function') {
       fetch('/host/popup/show', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          kind: 'message',
-          title: String(title || 'Catty'),
-          body: displayBody,
-          avatar: avUrl || '',
-          peer: resolvedKind === 'dm' ? String(resolvedTarget || '') : '',
-          group_id: resolvedKind === 'group' && resolvedTarget ? Number(resolvedTarget) : null,
-        }),
+        body: JSON.stringify(osPayload),
       }).catch(() => {});
     } else if (window.CattyRemote?.localAgent?.available && window.CattyRemote.localAgent.role === 'client') {
-      window.CattyRemote.localAgent.showPopup({
-        kind: 'message',
-        title: String(title || 'Catty'),
-        body: displayBody,
-        avatar: avUrl || '',
-        peer: resolvedKind === 'dm' ? String(resolvedTarget || '') : '',
-        group_id: resolvedKind === 'group' && resolvedTarget ? Number(resolvedTarget) : null,
+      window.CattyRemote.localAgent.showPopup(osPayload).then((shown) => {
+        if (!shown) showWebNotify();
       });
-    } else if (userPrefs.desktopNotify && 'Notification' in window && Notification.permission === 'granted' && !_isHostLocalClient()) {
-      try {
-        new Notification(title, { body: displayBody, icon: '/favicon.ico' });
-      } catch (e) {}
+    } else {
+      showWebNotify();
     }
   }
 }
@@ -1967,9 +2056,15 @@ function resetAllLocalPrefsNow() {
     try {
       const keepMe = localStorage.getItem('catty_me');
       const keepTok = localStorage.getItem('catty_token');
-      localStorage.removeItem(_prefsKey());
-      localStorage.removeItem(typeof _appearanceStorageKey === 'function' ? _appearanceStorageKey() : 'catty_appearance');
+      const pkToClear = _prefsKey();
+      const appKeyToClear = typeof _appearanceStorageKey === 'function' ? _appearanceStorageKey() : 'catty_appearance';
+      localStorage.removeItem(pkToClear);
+      localStorage.removeItem(appKeyToClear);
       localStorage.removeItem('catty_appearance');
+      if (typeof cattyVaultRemove === 'function') {
+        cattyVaultRemove(pkToClear);
+        cattyVaultRemove(appKeyToClear);
+      }
       const scopedOrLegacy = [
         'catty_recent_emojis',
         'catty_noise_mode',
@@ -1979,6 +2074,7 @@ function resetAllLocalPrefsNow() {
         'catty_video_quality',
         'catty_screen_quality',
         'catty_audio_quality',
+        'catty_screen_audio_aec',
         'catty_speaker_id',
         'catty_mic_id',
         'catty_cam_id',
@@ -2623,15 +2719,24 @@ async function submitChangePassword() {
     if (typeof window.setSessionKeyUnlockPass === 'function') {
       window.setSessionKeyUnlockPass(new_password);
     }
+    let backupSynced = false;
     if (typeof syncEncryptedKeyBackupWithCachedPass === 'function') {
-      syncEncryptedKeyBackupWithCachedPass().catch(() => {});
+      backupSynced = await syncEncryptedKeyBackupWithCachedPass().catch(() => false);
     }
     if (oldEl) oldEl.value = '';
     if (newEl) newEl.value = '';
     if (repEl) repEl.value = '';
     if ($('settings-acc-old-pass-wrap')) $('settings-acc-old-pass-wrap').style.display = 'block';
     if (typeof updateDeleteAccountPromptUI === 'function') updateDeleteAccountPromptUI();
-    if (st) { st.style.color = '#4ade80'; st.textContent = 'Пароль обновлён и резервный ключ синхронизирован'; }
+    if (st) {
+      if (backupSynced) {
+        st.style.color = '#4ade80';
+        st.textContent = 'Пароль обновлён и резервный ключ синхронизирован';
+      } else {
+        st.style.color = '#fbbf24';
+        st.textContent = 'Пароль обновлён, но резервную копию ключей пока не удалось перешифровать';
+      }
+    }
   } catch (e) {
     if (st) { st.style.color = '#f87171'; st.textContent = 'Ошибка сети'; }
   }

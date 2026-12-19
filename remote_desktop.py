@@ -12,11 +12,17 @@ import struct
 import sys
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+import config
+import win_audio
+
+log = config.get_logger("catty.remote")
 
 _IS_WIN = sys.platform.startswith("win")
 
@@ -378,11 +384,11 @@ def get_screen_metrics() -> dict[str, int]:
         return {"width": 1920, "height": 1080, "supported": 0}
 
 
-_OWNER_LOCK_DURATION_SEC = 2.8
+_OWNER_LOCK_DURATION_SEC = 1.1
 
 
 class _OwnerPriorityGuard:
-    """Monitors genuine physical Windows mouse/keyboard input and blocks remote injection for 2.8s when owner interacts."""
+    """Monitors physical mouse/keyboard input and blocks remote injection briefly when owner interacts."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -493,7 +499,7 @@ class _OwnerPriorityGuard:
                                 x, y = int(st.pt.x), int(st.pt.y)
                                 if self._anchor_at == 0.0 or (now - self._anchor_at) > 0.35:
                                     self._anchor_x, self._anchor_y, self._anchor_at = x, y, now
-                                elif abs(x - self._anchor_x) >= 6 or abs(y - self._anchor_y) >= 6:
+                                elif abs(x - self._anchor_x) >= 8 or abs(y - self._anchor_y) >= 8:
                                     self._anchor_x, self._anchor_y, self._anchor_at = x, y, now
                                     self.trigger_from_hook()
                     except Exception:
@@ -537,15 +543,18 @@ def handle_mouse_event(ev: dict[str, Any]) -> bool:
     with _INPUT_LOCK:
         items: list[Any] = []
         has_coords = ("x" in ev) and ("y" in ev)
-        abs_x = int(round(_clamp01(ev.get("x", 0.5)) * 65535))
-        abs_y = int(round(_clamp01(ev.get("y", 0.5)) * 65535))
+        abs_x = round(_clamp01(ev.get("x", 0.5)) * 65535)
+        abs_y = round(_clamp01(ev.get("y", 0.5)) * 65535)
 
         if action == "move":
             items.append(_make_mouse_input(abs_x, abs_y, 0, _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE))
         elif action in ("down", "up"):
             if has_coords:
                 items.append(_make_mouse_input(abs_x, abs_y, 0, _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE))
-            btn = int(ev.get("button", 0) or 0)
+            try:
+                btn = int(ev.get("button", 0) or 0)
+            except (TypeError, ValueError):
+                btn = 0
             is_down = action == "down"
             if btn == 0:
                 items.append(_make_mouse_input(0, 0, 0, _MOUSEEVENTF_LEFTDOWN if is_down else _MOUSEEVENTF_LEFTUP))
@@ -573,13 +582,13 @@ def handle_mouse_event(ev: dict[str, Any]) -> bool:
                 dx = 0.0
             if abs(dy) > 0.01:
                 ticks = max(-10.0, min(10.0, -dy / 100.0))
-                amt = int(round(ticks * 120))
+                amt = round(ticks * 120)
                 if amt == 0:
                     amt = -120 if dy > 0 else 120
                 items.append(_make_mouse_input(0, 0, amt, _MOUSEEVENTF_WHEEL))
             if abs(dx) > 0.01:
                 ticks_x = max(-10.0, min(10.0, dx / 100.0))
-                amtx = int(round(ticks_x * 120))
+                amtx = round(ticks_x * 120)
                 if amtx == 0:
                     amtx = 120 if dx > 0 else -120
                 items.append(_make_mouse_input(0, 0, amtx, _MOUSEEVENTF_HWHEEL))
@@ -926,6 +935,11 @@ class SavePickIn(BaseModel):
     total_size: int = 0
 
 
+class AudioDuckingIn(BaseModel):
+    enabled: bool = False
+    target_pct: int = 50
+
+
 def _native_pick_save_path(suggested_name: str) -> str | None:
     clean_name = sanitize_filename(suggested_name or "file.bin")
     downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
@@ -1026,7 +1040,108 @@ def register_remote_routes(
             "platform": sys.platform,
             "is_windows": _IS_WIN,
             "screen": metrics,
+            "audio": win_audio.get_audio_capabilities(),
         }
+
+    @target_app.get(f"{prefix}/audio/capabilities")
+    async def remote_audio_capabilities(request: Request):
+        _auth_check(request)
+        return await asyncio.to_thread(win_audio.get_audio_capabilities)
+
+    @target_app.post(f"{prefix}/audio/ducking")
+    async def remote_audio_ducking(data: AudioDuckingIn, request: Request):
+        _auth_check(request)
+        return await asyncio.to_thread(win_audio.set_call_ducking, bool(data.enabled), int(data.target_pct))
+
+    @target_app.websocket(f"{prefix}/audio_stream")
+    async def remote_audio_stream_ws(websocket: WebSocket, token: str = "", mode: str = "auto"):
+        if not is_localhost_fn(websocket):
+            await websocket.close(code=4003)
+            return
+        expected = token_getter()
+        if not expected or not hmac.compare_digest(str(token or ""), str(expected)):
+            await websocket.close(code=4003)
+            return
+        await websocket.accept()
+        loop = asyncio.get_running_loop()
+        pcm_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=24)
+
+        def _enqueue_pcm(chunk: bytes):
+            def _push():
+                if pcm_queue.full():
+                    try:
+                        pcm_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    pcm_queue.put_nowait(chunk)
+                except asyncio.QueueFull:
+                    pass
+            try:
+                loop.call_soon_threadsafe(_push)
+            except Exception:
+                pass
+
+        def _on_cap_err(_msg: str):
+            try:
+                loop.call_soon_threadsafe(pcm_queue.put_nowait, None)
+            except Exception:
+                pass
+
+        cap = win_audio.WasapiLoopbackCapture(_enqueue_pcm, on_error=_on_cap_err, mode=str(mode or "auto"))
+        ok, detail = await asyncio.to_thread(cap.start)
+        if not ok:
+            try:
+                await websocket.send_json({"t": "error", "error": detail})
+            except Exception:
+                pass
+            await websocket.close(code=1011)
+            return
+
+        await websocket.send_json({
+            "t": "started",
+            "mode": detail,
+            "sample_rate": win_audio.TARGET_SAMPLE_RATE,
+            "channels": win_audio.TARGET_CHANNELS,
+        })
+
+        async def _recv_ctrl():
+            try:
+                while True:
+                    txt = await websocket.receive_text()
+                    if txt.strip().lower() == "stop":
+                        break
+            except Exception:
+                pass
+
+        recv_task = asyncio.create_task(_recv_ctrl())
+        try:
+            while not recv_task.done():
+                get_task = asyncio.create_task(pcm_queue.get())
+                done, _ = await asyncio.wait(
+                    {get_task, recv_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if recv_task in done:
+                    get_task.cancel()
+                    break
+                pkt = get_task.result()
+                if pkt is None:
+                    break
+                await websocket.send_bytes(pkt)
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            log.warning("Ошибка потока WASAPI audio_stream: %s", exc)
+        finally:
+            if not recv_task.done():
+                recv_task.cancel()
+            try:
+                await asyncio.to_thread(cap.stop)
+            except RuntimeError:
+                cap.stop()
+            except Exception as exc:
+                log.debug("Ошибка остановки WASAPI при закрытии WS: %s", exc)
 
     @target_app.post(f"{prefix}/save/pick")
     async def remote_save_pick(data: SavePickIn, request: Request):
@@ -1039,7 +1154,12 @@ def register_remote_routes(
         part_path = final_path + f".cattypart.{secrets.token_hex(4)}"
         fh = await asyncio.to_thread(open, part_path, "wb")
         save_id = secrets.token_urlsafe(16)
+        now_mono = time.monotonic()
+        stale_sessions: list[dict[str, Any]] = []
         with save_sessions_lock:
+            for sid, info in list(save_sessions.items()):
+                if now_mono - float(info.get("created_at") or now_mono) > 7200.0:
+                    stale_sessions.append(save_sessions.pop(sid))
             save_sessions[save_id] = {
                 "final_path": final_path,
                 "part_path": part_path,
@@ -1047,8 +1167,26 @@ def register_remote_routes(
                 "written": 0,
                 "total_size": max(0, int(data.total_size or 0)),
                 "lock": threading.Lock(),
-                "created_at": time.monotonic(),
+                "created_at": now_mono,
             }
+        if stale_sessions:
+            def _cleanup_stale(items: list[dict[str, Any]]):
+                for s in items:
+                    with s["lock"]:
+                        old_fh = s.get("fh")
+                        if old_fh and not old_fh.closed:
+                            try:
+                                old_fh.close()
+                            except Exception as exc:
+                                log.debug("Не удалось закрыть устаревший файл сохранения: %s", exc)
+                        pp = s.get("part_path")
+                        if pp and os.path.exists(pp):
+                            try:
+                                os.remove(pp)
+                            except OSError as exc:
+                                log.debug("Не удалось удалить устаревший part-файл %s: %s", pp, exc)
+
+            await asyncio.to_thread(_cleanup_stale, stale_sessions)
         return {
             "cancelled": False,
             "save_id": save_id,
@@ -1057,7 +1195,7 @@ def register_remote_routes(
         }
 
     @target_app.post(f"{prefix}/save/chunk")
-    async def remote_save_chunk(request: Request, save_id: str = "", offset: int = 0):
+    async def remote_save_chunk(request: Request, save_id: str = "", offset: int = Query(default=0, ge=0)):
         _auth_check(request)
         with save_sessions_lock:
             sess = save_sessions.get(save_id)
@@ -1162,9 +1300,7 @@ def register_remote_routes(
         sz = os.path.getsize(fpath)
         if sz > MAX_CLIPBOARD_FILE_BYTES:
             raise HTTPException(413, "Файл слишком большой")
-        with open(fpath, "rb") as f:
-            raw = f.read()
-        return Response(content=raw, media_type="application/octet-stream")
+        return FileResponse(fpath, media_type="application/octet-stream")
 
     @target_app.post(f"{prefix}/clipboard/write_text")
     async def remote_clipboard_write_text(data: ClipboardTextIn, request: Request):
@@ -1178,7 +1314,16 @@ def register_remote_routes(
     @target_app.post(f"{prefix}/clipboard/write_image")
     async def remote_clipboard_write_image(data: ClipboardImageIn, request: Request):
         _auth_check(request)
-        raw = base64.b64decode(data.data_b64.encode("ascii"))
+        b64_str = (data.data_b64 or "").strip()
+        max_img_bytes = 50 * 1024 * 1024
+        if len(b64_str) > (max_img_bytes * 4) // 3 + 16:
+            raise HTTPException(413, "Изображение превышает лимит 50 МБ")
+        try:
+            raw = base64.b64decode(b64_str.encode("ascii"), validate=True)
+        except Exception:
+            raise HTTPException(400, "Некорректные base64-данные изображения")
+        if len(raw) > max_img_bytes:
+            raise HTTPException(413, "Изображение превышает лимит 50 МБ")
         await asyncio.to_thread(write_local_clipboard_image, raw)
         if data.auto_paste:
             await asyncio.sleep(0.05)
@@ -1264,11 +1409,16 @@ def register_remote_routes(
                     await websocket.send_json({"t": "pong"})
         except WebSocketDisconnect:
             pass
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Ошибка WebSocket агента удалённого управления: %s", exc)
         finally:
             _OWNER_GUARD.set_active(False)
-            await asyncio.to_thread(release_all_inputs)
+            try:
+                await asyncio.to_thread(release_all_inputs)
+            except RuntimeError:
+                release_all_inputs()
+            except Exception as exc:
+                log.debug("Ошибка сброса клавиш при закрытии WS: %s", exc)
             with local_ws_lock:
                 local_ws_clients.pop(id(websocket), None)
             if on_ws_disconnect:
@@ -1340,7 +1490,9 @@ def _get_workarea_xy(w_px: int = 370, h_px: int = 116) -> tuple[int, int]:
                 return max(16, int(rect.right) - w_px - 18), max(16, int(rect.bottom) - h_px - 16)
         except Exception:
             pass
-    sw, sh, _, _ = get_screen_metrics()
+    m = get_screen_metrics()
+    sw = int(m.get("width") or 1920)
+    sh = int(m.get("height") or 1080)
     return max(16, sw - w_px - 18), max(16, sh - h_px - 56)
 
 
@@ -1352,6 +1504,7 @@ class _ClientPopupUI:
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._on_action = on_action
         self._started = False
+        self._last_show_at = 0.0
         self._lock = threading.Lock()
 
     def _ensure_started(self):
@@ -1364,11 +1517,19 @@ class _ClientPopupUI:
 
     def show(self, payload: dict[str, Any]):
         self._ensure_started()
+        with self._lock:
+            self._last_show_at = time.monotonic()
         self._queue.put(("show", payload))
 
-    def hide(self):
-        if self._started:
-            self._queue.put(("hide", None))
+    def hide(self, force: bool = False):
+        if not self._started:
+            return
+        if not force:
+            with self._lock:
+                elapsed = time.monotonic() - self._last_show_at
+            if elapsed < 0.6:
+                return
+        self._queue.put(("hide", None))
 
     def _run_loop(self):
         try:
@@ -1447,7 +1608,7 @@ class _ClientPopupUI:
         def _trigger(act: str):
             d = state["data"] or {}
             _do_hide()
-            if act in ("accept_call", "open_chat", "open_group", "focus"):
+            if act in ("accept_call", "accept_group_call", "open_chat", "open_group", "focus"):
                 threading.Thread(target=_focus_catty_client_browser_window, daemon=True).start()
             try:
                 self._on_action({
@@ -1456,12 +1617,12 @@ class _ClientPopupUI:
                     "peer": str(d.get("peer") or ""),
                     "group_id": d.get("group_id"),
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Ошибка отправки popup_action: %s", exc)
 
         def _on_card_click(_evt=None):
             d = state["data"] or {}
-            if d.get("kind") == "call":
+            if d.get("kind") in ("call", "group_call"):
                 _trigger("focus")
             elif d.get("group_id"):
                 _trigger("open_group")
@@ -1480,21 +1641,25 @@ class _ClientPopupUI:
                 state["hide_after"] = None
 
             state["data"] = d
+            kind = str(d.get("kind") or "")
+            is_call_kind = kind in ("call", "group_call")
             ttl = str(d.get("title") or "Catty")[:42]
             bdy = str(d.get("body") or "")[:90]
             glyph = (ttl[:1] or "C").upper()
-            av_lbl.config(text=glyph, bg="#16a34a" if d.get("kind") == "call" else "#2563eb")
+            av_lbl.config(text=glyph, bg="#16a34a" if is_call_kind else "#2563eb")
             title_lbl.config(text=ttl)
             body_lbl.config(text=bdy)
 
             for ch in act_box.winfo_children():
                 ch.destroy()
 
-            if d.get("kind") == "call":
+            if is_call_kind:
+                rej_act = "reject_group_call" if kind == "group_call" else "reject_call"
+                acc_act = "accept_group_call" if kind == "group_call" else "accept_call"
                 tk.Button(
                     act_box,
                     text="✖",
-                    command=lambda: _trigger("reject_call"),
+                    command=lambda a=rej_act: _trigger(a),
                     font=("Segoe UI", 10, "bold"),
                     bg="#ef4444",
                     fg="#ffffff",
@@ -1508,7 +1673,7 @@ class _ClientPopupUI:
                 tk.Button(
                     act_box,
                     text="📞",
-                    command=lambda: _trigger("accept_call"),
+                    command=lambda a=acc_act: _trigger(a),
                     font=("Segoe UI", 10, "bold"),
                     bg="#22c55e",
                     fg="#ffffff",
@@ -1540,11 +1705,19 @@ class _ClientPopupUI:
             px, py = _get_workarea_xy(w_px, h_px)
             win.geometry(f"{w_px}x{h_px}+{px}+{py}")
             win.deiconify()
+            win.update_idletasks()
             try:
                 win.lift()
                 win.attributes("-topmost", True)
-            except Exception:
-                pass
+                if _IS_WIN:
+                    windll = getattr(ctypes, "windll", None)
+                    user32 = getattr(windll, "user32", None) if windll is not None else None
+                    if user32 is not None:
+                        hwnd = int(user32.GetParent(win.winfo_id()) or win.winfo_id())
+                        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+                        user32.SetWindowPos(hwnd, -1, px, py, w_px, h_px, 0x0010 | 0x0040)
+            except Exception as exc:
+                log.debug("Ошибка позиционирования клиентского popup-окна: %s", exc)
 
         def _poll():
             try:
@@ -1556,8 +1729,8 @@ class _ClientPopupUI:
                         _do_hide()
             except queue.Empty:
                 pass
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Ошибка цикла клиентского popup: %s", exc)
             try:
                 root.after(60, _poll)
             except Exception:
@@ -1566,8 +1739,8 @@ class _ClientPopupUI:
         root.after(60, _poll)
         try:
             root.mainloop()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Цикл Tkinter popup остановлен: %s", exc)
 
 
 def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
@@ -1602,10 +1775,8 @@ def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
 
     @agent_app.middleware("http")
     async def _cors_pna_middleware(request: Request, call_next):
-        req_origin = request.headers.get("origin") or origin
-        allowed_origin = req_origin if req_origin == origin or req_origin.startswith("https://") or req_origin.startswith("http://127.0.0.1") or req_origin.startswith("http://localhost") else origin
         headers = {
-            "Access-Control-Allow-Origin": allowed_origin,
+            "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, X-Catty-Agent-Token",
             "Access-Control-Allow-Private-Network": "true",
@@ -1665,13 +1836,13 @@ def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
         return {"status": "ok"}
 
     @agent_app.post("/agent/remote/popup/hide")
-    async def agent_popup_hide(request: Request):
+    async def agent_popup_hide(request: Request, force: bool = False):
         if not _is_local(request):
             raise HTTPException(403, "Локальный доступ запрещён")
         tok = request.headers.get("X-Catty-Agent-Token") or request.query_params.get("token") or ""
         if not hmac.compare_digest(str(tok), str(agent_token)):
             raise HTTPException(403, "Неверный локальный токен агента")
-        popup_ui.hide()
+        popup_ui.hide(force=bool(force))
         return {"status": "ok"}
 
     def _serve():
@@ -1687,8 +1858,8 @@ def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
             srv = uvicorn.Server(cfg)
             srv.install_signal_handlers = lambda: None
             asyncio.run(srv.serve())
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Ошибка запуска локального HTTP-агента: %s", exc)
 
     threading.Thread(target=_serve, daemon=True).start()
 
@@ -1721,10 +1892,12 @@ def start_client_local_agent(origin: str, app_data_dir: str) -> tuple[int, str]:
                 continue
             if ever and (now - last_disc > 25.0):
                 popup_ui.hide()
+                win_audio.stop_call_ducking()
                 release_all_inputs()
                 os._exit(0)
             if not ever and (now - started > 90.0):
                 popup_ui.hide()
+                win_audio.stop_call_ducking()
                 release_all_inputs()
                 os._exit(0)
 

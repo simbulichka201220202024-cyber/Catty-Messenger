@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
+import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -9,16 +11,18 @@ import subprocess
 import sys
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable
+from logging.handlers import RotatingFileHandler
+from typing import Any
 
 from fastapi import HTTPException, WebSocket
 from pydantic import BaseModel
 
 import db
 
-APP_VERSION = "2.6.2"
-APP_BUILD = "14.12.2026"
+APP_VERSION = "2.6.3"
+APP_BUILD = "17.12.2026"
 PROTOCOL_VERSION = 2
 MIN_COMPAT_VERSION = "2.0.0"
 DEFAULT_HTTPS_PORT = 8001
@@ -29,6 +33,36 @@ SERVER_START_ID = str(time.time())
 ASSET_VERSION = f"{APP_VERSION}-{int(float(SERVER_START_ID))}"
 UPLOAD_DIR = os.path.join(db.APP_DATA, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+LOG_PATH = os.path.join(db.APP_DATA, "catty.log")
+
+_root_file_handler: logging.Handler | None = None
+
+
+def get_logger(name: str = "catty") -> logging.Logger:
+    global _root_file_handler
+    base = logging.getLogger("catty")
+    if not base.handlers:
+        base.setLevel(logging.INFO)
+        base.propagate = False
+        try:
+            os.makedirs(db.APP_DATA, exist_ok=True)
+            handler = RotatingFileHandler(
+                LOG_PATH,
+                maxBytes=512 * 1024,
+                backupCount=2,
+                encoding="utf-8",
+            )
+            handler.setFormatter(
+                logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+            )
+            _root_file_handler = handler
+            base.addHandler(handler)
+        except OSError:
+            base.addHandler(logging.NullHandler())
+    return logging.getLogger(name)
+
+
+log = get_logger("catty.config")
 
 _HOST_BRIDGE_TOKEN = secrets.token_urlsafe(24)
 
@@ -263,8 +297,8 @@ def _get_centered_host_rect(w_win: int = 1100, h_win: int = 750) -> tuple[int, i
             if user32 is not None:
                 sw = max(800, int(user32.GetSystemMetrics(0) or 1920))
                 sh = max(600, int(user32.GetSystemMetrics(1) or 1080))
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("GetSystemMetrics fallback: %s", exc)
     return max(0, (sw - w_win) // 2), max(0, (sh - h_win) // 2), w_win, h_win
 
 
@@ -418,13 +452,14 @@ def get_radmin_ip() -> str:
             ip = addr[4][0]
             if ip.startswith("26."):
                 return ip
-    except Exception:
-        pass
+    except OSError as exc:
+        log.debug("Radmin IP lookup via hostname failed: %s", exc)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
         return s.getsockname()[0]
-    except Exception:
+    except OSError as exc:
+        log.debug("Outbound socket IP fallback failed: %s", exc)
         return "127.0.0.1"
     finally:
         s.close()
@@ -439,7 +474,6 @@ def _is_valid_port_num(port: Any) -> bool:
 
 
 def _is_valid_host_target(host: str) -> bool:
-    import ipaddress
     h = (host or "").strip()
     if not h or len(h) > 120:
         return False
@@ -522,8 +556,8 @@ def _load_launcher_prefs() -> dict[str, Any]:
                     "client_port_saved": client_port_saved,
                     "host_theme": {"theme": ht_name, "accent": ht_acc},
                 }
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError) as exc:
+        log.warning("Не удалось прочитать launcher_prefs.json: %s", exc)
     return default
 
 
@@ -532,5 +566,5 @@ def _save_launcher_prefs(prefs: dict[str, Any]):
         os.makedirs(os.path.dirname(_LAUNCHER_PREFS_PATH), exist_ok=True)
         with open(_LAUNCHER_PREFS_PATH, "w", encoding="utf-8") as f:
             json.dump(prefs, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    except OSError as exc:
+        log.warning("Не удалось сохранить launcher_prefs.json: %s", exc)

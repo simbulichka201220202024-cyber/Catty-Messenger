@@ -138,7 +138,32 @@ function cattyVaultSet(key, value) {
             } finally {
                 try { db.close(); } catch (e) {}
             }
-        } catch (e) {}
+        } catch (e) {
+            try { console.warn("[CattyCrypto] Ошибка записи в IndexedDB:", key, e); } catch (_e) {}
+            throw e;
+        }
+    };
+    _vaultWriteQueue = _vaultWriteQueue.then(task, task);
+    return _vaultWriteQueue;
+}
+
+function cattyVaultRemove(key) {
+    const task = async () => {
+        try {
+            const db = await _openKeyIdb();
+            try {
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction("vault", "readwrite");
+                    tx.objectStore("vault").delete(key);
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error);
+                });
+            } finally {
+                try { db.close(); } catch (e) {}
+            }
+        } catch (e) {
+            try { console.warn("[CattyCrypto] Ошибка удаления из IndexedDB:", key, e); } catch (_e) {}
+        }
     };
     _vaultWriteQueue = _vaultWriteQueue.then(task, task);
     return _vaultWriteQueue;
@@ -176,6 +201,7 @@ async function cattyVaultGet(key) {
         }
         return null;
     } catch (e) {
+        try { console.warn("[CattyCrypto] Ошибка чтения из IndexedDB:", key, e); } catch (_e) {}
         return null;
     }
 }
@@ -203,7 +229,13 @@ function base64ToBuffer(base64) {
 
 function _canonicalPubString(pubKeyJwk) {
     const parsed = typeof pubKeyJwk === "string" ? JSON.parse(pubKeyJwk) : pubKeyJwk;
-    return JSON.stringify({ crv: parsed.crv, kty: parsed.kty, x: parsed.x, y: parsed.y });
+    if (!parsed || typeof parsed !== "object") throw new Error("Некорректный JWK-ключ");
+    return JSON.stringify({
+        crv: parsed.crv ?? null,
+        kty: parsed.kty ?? null,
+        x: parsed.x ?? null,
+        y: parsed.y ?? null,
+    });
 }
 
 // Короткий ID ключа (совпадает с db._compute_kid на сервере)
@@ -236,13 +268,21 @@ function _syncLegacyKeysFromRing(ring, username) {
     } catch (e) {}
 }
 
+const MAX_KEYRING_KEYS = 250;
+
 function saveKeyringSync(ring, username) {
-    if (!ring || !Array.isArray(ring.keys)) return;
+    if (!ring || !Array.isArray(ring.keys)) return Promise.resolve(false);
     const sKey = _keyringStorageKey(username);
     const serialized = JSON.stringify(ring);
     _keyringMemCache.set(sKey, { raw: serialized, parsed: ring });
+    let writePromise = Promise.resolve(true);
     if (_hasEncryptedVaultSupport()) {
-        cattyVaultSet(sKey, serialized);
+        writePromise = cattyVaultSet(sKey, serialized)
+            .then(() => true)
+            .catch((e) => {
+                try { console.warn("[CattyCrypto] Не удалось сохранить связку ключей:", e); } catch (_e) {}
+                return false;
+            });
         try {
             localStorage.removeItem(sKey);
             localStorage.removeItem("catty_priv_key");
@@ -250,9 +290,17 @@ function saveKeyringSync(ring, username) {
     } else {
         try {
             localStorage.setItem(sKey, serialized);
-        } catch (e) {}
+        } catch (e) {
+            try { console.warn("[CattyCrypto] Не удалось сохранить связку в localStorage:", e); } catch (_e) {}
+            writePromise = Promise.resolve(false);
+        }
     }
     _syncLegacyKeysFromRing(ring, username);
+    return writePromise;
+}
+
+async function saveKeyring(ring, username) {
+    return await saveKeyringSync(ring, username);
 }
 
 async function loadKeyring(username) {
@@ -362,7 +410,7 @@ function mergeKeyrings(ringA, ringB) {
         version: 2,
         activeKid,
         lastRotatedAt: Math.max(rotA, rotB, keys[0].createdAt || Date.now()),
-        keys: keys.slice(0, 100),
+        keys: keys.slice(0, MAX_KEYRING_KEYS),
     };
 }
 
@@ -395,7 +443,7 @@ async function rotateKeyring(username, force = false) {
             lastRotatedAt: entry.createdAt,
             keys: [entry],
         };
-        saveKeyringSync(ring, u);
+        await saveKeyring(ring, u);
         return { ring, entry, rotated: true };
     }
     const age = Date.now() - (ring.lastRotatedAt || 0);
@@ -404,10 +452,10 @@ async function rotateKeyring(username, force = false) {
         return { ring, entry: cur, rotated: false };
     }
     const entry = await generateNewKeyEntry();
-    ring.keys = [entry, ...ring.keys.filter((k) => k.kid !== entry.kid)].slice(0, 250);
+    ring.keys = [entry, ...ring.keys.filter((k) => k.kid !== entry.kid)].slice(0, MAX_KEYRING_KEYS);
     ring.activeKid = entry.kid;
     ring.lastRotatedAt = entry.createdAt;
-    saveKeyringSync(ring, u);
+    await saveKeyring(ring, u);
     return { ring, entry, rotated: true };
 }
 
@@ -445,17 +493,16 @@ async function getPrivateKey(kid = null, username = null) {
     const ring = await loadKeyring(username);
     if (ring && ring.keys.length > 0) {
         const entry = kid
-            ? ring.keys.find((k) => k.kid === kid) || ring.keys.find((k) => k.kid === ring.activeKid) || ring.keys[0]
+            ? ring.keys.find((k) => k.kid === kid) || null
             : ring.keys.find((k) => k.kid === ring.activeKid) || ring.keys[0];
-        if (entry && entry.priv) {
-            return await crypto.subtle.importKey(
-                "jwk",
-                entry.priv,
-                { name: "ECDH", namedCurve: "P-256" },
-                false,
-                ["deriveKey", "deriveBits"]
-            );
-        }
+        if (!entry || !entry.priv) return null;
+        return await crypto.subtle.importKey(
+            "jwk",
+            entry.priv,
+            { name: "ECDH", namedCurve: "P-256" },
+            false,
+            ["deriveKey", "deriveBits"]
+        );
     }
     const privJwk = localStorage.getItem("catty_priv_key");
     if (!privJwk) return null;
@@ -634,6 +681,7 @@ async function _decryptSinglePair(myPrivKey, peerPubKeyJwk, encryptedBase64, isV
         return new TextDecoder().decode(decrypted);
     }
 
+    if (combined.length < 13) throw new Error("Повреждённый шифротекст");
     const sharedKey = await crypto.subtle.deriveKey(
         { name: "ECDH", public: peerPubKey },
         myPrivKey,
@@ -704,19 +752,20 @@ async function encryptGroupMessage(memberPubKeysMap, plaintext, groupId, senderU
     const wrappedKeys = {};
     const recipientKids = {};
     const wrapContext = `wrap:${groupId}`;
+    const meta = await getActiveKeyPairMeta(senderUsername);
+    const myPub = meta ? meta.pubStr : localStorage.getItem("catty_pub_key");
     for (const [uname, pubJwk] of Object.entries(memberPubKeysMap)) {
-        if (!pubJwk) continue;
+        if (!pubJwk || uname === senderUsername) continue;
         wrappedKeys[uname] = await encryptMessage(pubJwk, rawKeyB64, wrapContext);
         try {
             recipientKids[uname] = await getKeyId(pubJwk);
         } catch (e) {}
     }
-    const meta = await getActiveKeyPairMeta(senderUsername);
-    const myPub = meta ? meta.pubStr : localStorage.getItem("catty_pub_key");
-    if (!wrappedKeys[senderUsername] && myPub) {
-        wrappedKeys[senderUsername] = await encryptMessage(myPub, rawKeyB64, wrapContext);
+    const selfPub = myPub || memberPubKeysMap[senderUsername];
+    if (selfPub) {
+        wrappedKeys[senderUsername] = await encryptMessage(selfPub, rawKeyB64, wrapContext);
         try {
-            recipientKids[senderUsername] = await getKeyId(myPub);
+            recipientKids[senderUsername] = await getKeyId(selfPub);
         } catch (e) {}
     }
 
@@ -730,9 +779,12 @@ async function encryptGroupMessage(memberPubKeysMap, plaintext, groupId, senderU
     });
 }
 
-async function decryptGroupMessage(senderPubKeys, myUsername, gencStr, groupId) {
+async function decryptGroupMessage(senderPubKeys, myUsername, gencStr, groupId, expectedSender = null) {
     if (!gencStr || !gencStr.startsWith("GENC1:")) return gencStr;
     const payload = JSON.parse(gencStr.slice(6));
+    if (expectedSender && payload.sender && payload.sender !== expectedSender) {
+        throw new Error("Отправитель группового сообщения не совпадает");
+    }
     const wrapped = payload.keys && payload.keys[myUsername];
     if (!wrapped) {
         throw new Error("Нет ключа для этого сообщения (возможно, вы вступили позже)");
@@ -779,8 +831,9 @@ async function exportKeyBackup(passphrase, username = null) {
         false,
         ["deriveKey"]
     );
+    const iterations = 150000;
     const wrapKey = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 150000, hash: "SHA-256" },
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
         { name: "AES-GCM", length: 256 },
         false,
@@ -790,10 +843,31 @@ async function exportKeyBackup(passphrase, username = null) {
     const enc = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrapKey, payload);
     return JSON.stringify({
         v: 2,
+        iter: iterations,
         salt: bufferToBase64(salt),
         iv: bufferToBase64(iv),
         data: bufferToBase64(enc),
     });
+}
+
+async function _validateBackupKeyEntry(entry) {
+    if (!entry || typeof entry !== "object" || !entry.pub || !entry.priv) return null;
+    const pub = typeof entry.pub === "string" ? JSON.parse(entry.pub) : entry.pub;
+    const priv = typeof entry.priv === "string" ? JSON.parse(entry.priv) : entry.priv;
+    if (!pub || pub.kty !== "EC" || pub.crv !== "P-256" || typeof pub.x !== "string" || typeof pub.y !== "string") {
+        return null;
+    }
+    if (!priv || priv.kty !== "EC" || priv.crv !== "P-256" || typeof priv.d !== "string") {
+        return null;
+    }
+    const realKid = await getKeyId(pub);
+    if (entry.kid && entry.kid !== realKid) return null;
+    return {
+        kid: realKid,
+        pub,
+        priv,
+        createdAt: Number(entry.createdAt || Date.now()),
+    };
 }
 
 async function decryptKeyBackupPayload(backupText, passphrase) {
@@ -803,6 +877,8 @@ async function decryptKeyBackupPayload(backupText, passphrase) {
     const salt = new Uint8Array(base64ToBuffer(parsed.salt));
     const iv = new Uint8Array(base64ToBuffer(parsed.iv));
     const data = new Uint8Array(base64ToBuffer(parsed.data));
+    const rawIter = Number(parsed.iter || 150000);
+    const iterations = (Number.isFinite(rawIter) && rawIter >= 10000 && rawIter <= 2000000) ? Math.floor(rawIter) : 150000;
 
     const baseKey = await crypto.subtle.importKey(
         "raw",
@@ -812,7 +888,7 @@ async function decryptKeyBackupPayload(backupText, passphrase) {
         ["deriveKey"]
     );
     const wrapKey = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 150000, hash: "SHA-256" },
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
         { name: "AES-GCM", length: 256 },
         false,
@@ -822,17 +898,32 @@ async function decryptKeyBackupPayload(backupText, passphrase) {
     const decoded = JSON.parse(new TextDecoder().decode(dec));
 
     if (parsed.v === 2 && decoded.keyring && Array.isArray(decoded.keyring.keys) && decoded.keyring.keys.length > 0) {
-        return decoded.keyring;
-    }
-    if (decoded.priv && decoded.pub) {
-        const privObj = typeof decoded.priv === "string" ? JSON.parse(decoded.priv) : decoded.priv;
-        const pubObj = typeof decoded.pub === "string" ? JSON.parse(decoded.pub) : decoded.pub;
-        const kid = await getKeyId(pubObj);
+        const validKeys = [];
+        for (const item of decoded.keyring.keys) {
+            try {
+                const checked = await _validateBackupKeyEntry(item);
+                if (checked) validKeys.push(checked);
+            } catch (_e) {}
+        }
+        if (validKeys.length === 0) throw new Error("Ключи в бэкапе повреждены");
+        const activeKid = validKeys.some((k) => k.kid === decoded.keyring.activeKid)
+            ? decoded.keyring.activeKid
+            : validKeys[0].kid;
         return {
             version: 2,
-            activeKid: kid,
-            lastRotatedAt: Date.now(),
-            keys: [{ kid, priv: privObj, pub: pubObj, createdAt: Date.now() }],
+            activeKid,
+            lastRotatedAt: Number(decoded.keyring.lastRotatedAt || validKeys[0].createdAt || Date.now()),
+            keys: validKeys,
+        };
+    }
+    if (decoded.priv && decoded.pub) {
+        const checked = await _validateBackupKeyEntry({ priv: decoded.priv, pub: decoded.pub, createdAt: Date.now() });
+        if (!checked) throw new Error("Ключи повреждены");
+        return {
+            version: 2,
+            activeKid: checked.kid,
+            lastRotatedAt: checked.createdAt,
+            keys: [checked],
         };
     }
     throw new Error("Ключи повреждены");
@@ -843,9 +934,12 @@ async function importKeyBackup(backupText, passphrase, username = null) {
     const incomingRing = await decryptKeyBackupPayload(backupText, passphrase);
     const localRing = await loadKeyring(u);
     const merged = mergeKeyrings(localRing, incomingRing) || incomingRing;
-    saveKeyringSync(merged, u);
+    await saveKeyring(merged, u);
     const active = merged.keys.find((k) => k.kid === merged.activeKid) || merged.keys[0];
-    return JSON.stringify(active.pub);
+    return {
+        pubStr: JSON.stringify(active.pub),
+        hadLocalDiff: Boolean(localRing && Array.isArray(localRing.keys) && localRing.keys.some((lk) => !incomingRing.keys.some((ik) => ik.kid === lk.kid))),
+    };
 }
 
 // --- ПОЛНОЕ E2EE ДЛЯ МЕДИА, ФАЙЛОВ И СТРУКТУРИРОВАННЫХ КОНВЕРТОВ ---
@@ -1223,11 +1317,14 @@ async function encryptAndUploadFileStreaming(fileOrBlob, opts = {}) {
                     if (srvOff > expectedOffset && srvOff < expectedOffset + batchByteLen) {
                         const tailStart = srvOff - expectedOffset;
                         const tailBlob = batchBlob.slice(tailStart);
+                        currentFetchCtrl = new AbortController();
                         const retryRes = await fetch(`/upload/chunk/${encodeURIComponent(uploadId)}?offset=${srvOff}`, {
                             method: "PUT",
                             headers: Object.assign({ "Content-Type": "application/octet-stream" }, authHeadersObj),
                             body: tailBlob,
+                            signal: currentFetchCtrl.signal,
                         });
+                        currentFetchCtrl = null;
                         if (retryRes.ok) {
                             const rj = await retryRes.json();
                             serverOffset = Number(rj.uploaded_bytes ?? (expectedOffset + batchByteLen));
@@ -1368,8 +1465,9 @@ async function fetchResumableStream(url, headers = {}) {
                             await new Promise((r) => setTimeout(r, Math.min(5000, 700 * retries)));
                             const rHeaders = Object.assign({}, headers || {}, { Range: `bytes=${offset}-` });
                             const nextRes = await fetch(url, { headers: rHeaders });
-                            if (!nextRes.ok || (nextRes.status !== 206 && nextRes.status !== 200)) {
-                                throw new Error(`HTTP ${nextRes.status}`);
+                            const cr = nextRes.headers.get("Content-Range") || "";
+                            if (nextRes.status !== 206 || (cr && !cr.startsWith(`bytes ${offset}-`))) {
+                                throw new Error(`Сервер не поддержал докачку (HTTP ${nextRes.status})`);
                             }
                             currentReader = nextRes.body.getReader();
                             continue;
@@ -1390,7 +1488,10 @@ async function fetchResumableStream(url, headers = {}) {
                         try {
                             const rHeaders = Object.assign({}, headers || {}, { Range: `bytes=${offset}-` });
                             const nextRes = await fetch(url, { headers: rHeaders });
-                            if (!nextRes.ok) throw new Error(`HTTP ${nextRes.status}`);
+                            const cr = nextRes.headers.get("Content-Range") || "";
+                            if (nextRes.status !== 206 || (cr && !cr.startsWith(`bytes ${offset}-`))) {
+                                throw new Error(`Сервер не поддержал докачку (HTTP ${nextRes.status})`);
+                            }
                             currentReader = nextRes.body.getReader();
                             continue;
                         } catch (_reErr) {}

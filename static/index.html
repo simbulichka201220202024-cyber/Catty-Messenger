@@ -356,7 +356,8 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
 #gc-chat-overlay{position:absolute;top:0;right:0;bottom:0;width:360px;max-width:95vw;background:#0f172a;border-left:1px solid #334155;z-index:345;display:none;flex-direction:column;box-shadow:-10px 0 30px rgba(0,0,0,.5)}
 #gc-chat-overlay.active{display:flex}
 </style>
-<link rel="stylesheet" href="/static/mega.css">
+<link rel="preload" href="/static/mega.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="/static/mega.css"></noscript>
 </head>
 <body>
 <script>
@@ -377,13 +378,13 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
     <div class="catty-splash-logo-shell">
       <div class="catty-splash-orbit"></div>
       <div class="catty-splash-icon-wrap">
-        <img src="/static/catty_logo.png" alt="Catty" onerror="this.onerror=null;this.src='/favicon.ico'">
+        <img src="/static/catty_logo.png" alt="Catty" decoding="async" onerror="this.onerror=null;this.src='/favicon.ico'">
       </div>
     </div>
     <div class="catty-splash-title">Catty Messenger</div>
     <div class="catty-splash-bar"></div>
     <div class="catty-splash-status" id="catty-splash-status">Подготовка интерфейса...</div>
-    <div class="catty-splash-footer">v2.6.2 · Simbi4ot</div>
+    <div class="catty-splash-footer">v2.6.3 · Simbi4ot</div>
   </div>
 </div>
 
@@ -402,7 +403,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <p>Браузер ругается на безопасность?</p>
       <a href="/cert" download class="cert-btn">📥 Скачать сертификат</a>
       <div class="auth-version-row">
-        <span id="auth-version-label">v2.6.2</span>
+        <span id="auth-version-label">v2.6.3</span>
       </div>
     </div>
   </div>
@@ -424,16 +425,6 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       </div>
     </div>
     <div class="ws-status-pill" id="ws-status-pill">Переподключение к серверу...</div>
-    <div class="host-ip-banner" id="host-ip-banner" style="display:none">
-      <div class="host-ip-main">
-        <span class="host-ip-dot"></span>
-        <span class="host-ip-code" id="host-ip-code"></span>
-      </div>
-      <div class="host-ip-actions">
-        <button type="button" class="host-ip-btn" id="host-ip-copy-btn" onclick="copyHostIpAddress()">Копировать</button>
-        <button type="button" class="icon-btn" style="font-size:12px;padding:2px 4px" onclick="dismissHostIpBanner()" title="Скрыть">✖</button>
-      </div>
-    </div>
     <div class="app-update-banner" id="app-update-banner">
       <div class="app-update-banner-text" id="app-update-banner-text">Доступна новая версия</div>
       <div class="app-update-banner-actions">
@@ -566,6 +557,15 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <h2>🛡️ Админ-панель</h2>
       <button class="icon-btn" onclick="closeAdminPanel()" style="font-size:24px">✖</button>
     </div>
+    <div class="host-ip-banner" id="host-ip-banner" style="display:none">
+      <div class="host-ip-main">
+        <span class="host-ip-dot"></span>
+        <span class="host-ip-code" id="host-ip-code"></span>
+      </div>
+      <div class="host-ip-actions">
+        <button type="button" class="host-ip-btn" id="host-ip-copy-btn" onclick="copyHostIpAddress()">Копировать</button>
+      </div>
+    </div>
     <div class="admin-tabs">
       <button class="admin-tab active" onclick="switchAdminTab('users')" id="tab-users">Пользователи</button>
       <button class="admin-tab" onclick="switchAdminTab('stats')" id="tab-stats">Статистика</button>
@@ -662,7 +662,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <button class="key-btn" onclick="openKeyBackupModal('import')">📥 Восстановить</button>
     </div>
     <div class="key-actions" id="profile-version-row" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border-hairline);font-size:12px;color:var(--text-muted);flex-wrap:wrap">
-      <span id="profile-app-version-label">Версия: v2.6.2</span>
+      <span id="profile-app-version-label">Версия: v2.6.3</span>
       <div style="display:flex;align-items:center;gap:10px">
         <label class="profile-auto-row" title="Автоматически скачивать Catty.exe при выходе новой версии">
           <input type="checkbox" id="profile-auto-update-cb" onchange="toggleAutoUpdatePref(this.checked)">
@@ -1167,6 +1167,18 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       </select>
     </div>
     <div class="settings-group">
+      <label>Звук при демонстрации экрана</label>
+      <select id="screen-audio-mode-select" onchange="onScreenAudioModeChange(this.value)">
+        <option value="wasapi_pure" selected>Чистый звук ПК и игр (рекомендуется)</option>
+        <option value="wasapi_force">Всегда захватывать звук Windows (WASAPI стерео)</option>
+        <option value="browser_pure">Только звук браузера/вкладки (чистое стерео)</option>
+        <option value="browser_aec">Звук браузера с анти-эхо (если слышно эхо)</option>
+      </select>
+      <div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.35">
+        Захватывает чистые 48 кГц стерео игры и видео в обход микрофона и шумодава RNNoise — голос больше не глушит музыку.
+      </div>
+    </div>
+    <div class="settings-group">
       <label>Качество аудио (Битрейт)</label>
       <select id="audio-quality-select" onchange="changeAudioQuality()">
         <option value="auto" selected>Auto (Максимум)</option>
@@ -1176,6 +1188,19 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
         <option value="64000">Эконом (64 kbps)</option>
         <option value="32000">Радио (32 kbps)</option>
       </select>
+    </div>
+    <div class="settings-group" style="margin-top:2px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text-primary);font-weight:600;margin:0">
+        <input type="checkbox" id="call-ducking-toggle" onchange="onCallDuckingToggleChange(this.checked)" style="accent-color:var(--accent);width:16px;height:16px">
+        🔉 Приглушать остальные звуки ПК в звонке
+      </label>
+      <div id="call-ducking-slider-wrap" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border-subtle)">
+        <label style="margin-bottom:4px">Громкость других программ (игры, браузер и т.д.): <b><span id="call-ducking-val">50</span>%</b></label>
+        <input type="range" id="call-ducking-level" min="0" max="100" step="5" value="50" oninput="onCallDuckingLevelChange(this.value)">
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.35">
+          Catty остаётся на 100%, остальные программы (например, Roblox) приглушаются только во время звонка.
+        </div>
+      </div>
     </div>
     <button class="settings-close-btn" onclick="closeCallSettings()">Закрыть</button>
   </div>
@@ -1961,8 +1986,8 @@ window.CattyCallBridge = {
 let currentCallType='video',pendingOffer=null,pendingCallType='video';
 let callTimerInterval=null,callSeconds=0,currentMicId=null,currentCamId=null,selectedSpeakerId=null;
 const ICE={iceServers:[{urls:["stun:stun.l.google.com:19302","stun:stun1.l.google.com:19302","stun:stun2.l.google.com:19302","stun:stun.cloudflare.com:3478"]}],iceCandidatePoolSize:4};
-let remoteAudioCtx=null,remoteGainNode=null,remoteAudioAttachedStream=null,remoteAudioStream=null,remoteMediaStream=null,remoteAudioTrackId=null;
-let remoteScreenAudioStream=null,remoteScreenAudioTrackId=null;
+let remoteAudioCtx=null,remoteGainNode=null,remoteAudioAttachedStream=null,remoteAudioStream=null,remoteMediaStream=null,remoteAudioTrackId=null,remoteAudioTrack=null;
+let remoteScreenAudioStream=null,remoteScreenAudioTrackId=null,remoteSysAudioStreamId=null,remoteSysAudioTrackId=null,remoteScreenOrigStreamId=null;
 let localAudioCtx=null,localMicGainNode=null,localMicMuteGain=null,localHighpassNode=null,localMicSource=null,localMicDest=null;
 let localWorkletLoadedCtx=null,localMicAnalyser=null,micSelfTestGain=null,micSelfTestEnabled=false,micMeterTimer=null;
 let wasCamActiveBeforeScreen=false,gcWasCamActiveBeforeScreen=false,wasCallAudioOnlyBeforeScreen=false;
@@ -2010,6 +2035,10 @@ const pcVideoSenders=new WeakMap();
 const pcMicSenders=new WeakMap();
 const pcSysAudioSenders=new WeakMap();
 const groupRemoteScreenAudioStreams=new Map();
+const groupPeerScreenActive=new Map();
+const groupPeerSysAudioMeta=new Map();
+const groupPeerAudioTracks=new Map();
+const groupPeerScreenVideoStreamIds=new Map();
 const EXEC_EXTS=new Set(['.exe','.msi','.bat','.cmd','.ps1','.vbs','.scr','.com','.pif','.jar']);
 
 const _e2eeDescByUrl = new Map();
@@ -2263,7 +2292,15 @@ async function decryptPayloadText(peer, rawText, customContext=null){
   let prefMyKid=null;
   let prefPeerKid=null;
   if(isV3){
-    const parsed=JSON.parse(rawText.slice(5));
+    let parsed;
+    try{
+      parsed=JSON.parse(rawText.slice(5));
+    }catch(e){
+      throw new Error("Повреждённое сообщение ENC3");
+    }
+    if(!parsed || typeof parsed.d !== 'string'){
+      throw new Error("Повреждённое сообщение ENC3");
+    }
     encStr=parsed.d;
     v2Flag=true;
     prefMyKid = peer===me ? (parsed.rk || parsed.sk || null) : (parsed.rk || null);
@@ -2306,13 +2343,13 @@ async function decryptGroupPayloadText(groupId, sender, rawText){
     ? Object.assign({ _cur: peerPubKeys[sender] }, peerPubHistory[sender])
     : getPeerKeyCandidates(sender);
   try{
-    return await decryptGroupMessage(senderCandidates, me, rawText, groupId);
+    return await decryptGroupMessage(senderCandidates, me, rawText, groupId, sender);
   }catch(e){
     await fetchPeerPubKey(sender, true);
     const freshCandidates = peerPubHistory[sender] && Object.keys(peerPubHistory[sender]).length
       ? Object.assign({ _cur: peerPubKeys[sender] }, peerPubHistory[sender])
       : getPeerKeyCandidates(sender);
-    return await decryptGroupMessage(freshCandidates, me, rawText, groupId);
+    return await decryptGroupMessage(freshCandidates, me, rawText, groupId, sender);
   }
 }
 
@@ -2377,7 +2414,7 @@ function compareSemVer(a, b){
 
 function getEffectiveAppVersion(){
   const cv = (typeof getClientAppVersion === 'function' ? getClientAppVersion() : '') || '';
-  const sv = window.CATTY_APP_VERSION || '2.6.2';
+  const sv = window.CATTY_APP_VERSION || '2.6.3';
   if(!cv) return sv;
   return compareSemVer(cv, sv) <= 0 ? cv : sv;
 }
@@ -2403,8 +2440,8 @@ function getMyCapabilities(){
 
 function getMyCompatSummary(){
   return {
-    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.6.2',
-    ui_version: window.CATTY_APP_VERSION || '2.6.2',
+    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.6.3',
+    ui_version: window.CATTY_APP_VERSION || '2.6.3',
     protocol_version: CATTY_PROTOCOL_VERSION,
     legacy: false,
     caps: getMyCapabilities()
@@ -3057,9 +3094,32 @@ function stopTypingHeartbeat(){
   if(typingHeartbeat) { clearInterval(typingHeartbeat); typingHeartbeat=null; }
 }
 
+function _isWindowForegroundActive(){
+  return !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+}
 function sendReadAckIfVisible(username){
-  if(!document.hidden && username && currentChat===username && currentGroupId===null && ws && ws.readyState===1){
+  if(_isWindowForegroundActive() && username && currentChat===username && currentGroupId===null && ws && ws.readyState===1){
     ws.send(JSON.stringify({type:"read_ack",to:username}));
+  }
+}
+function _markActiveChatReadIfFocused(){
+  if(!_isWindowForegroundActive()) return;
+  if(currentChat && currentGroupId===null){
+    if(lastMessages[currentChat] && lastMessages[currentChat].unread){
+      lastMessages[currentChat].unread=0;
+      renderUsers();
+    }
+    sendReadAckIfVisible(currentChat);
+  }else if(currentGroupId!==null){
+    const grp=groupsList.find(x=>x.id===currentGroupId);
+    if(grp && grp.unread_count){
+      grp.unread_count=0;
+      renderUsers();
+    }
+    if(ws && ws.readyState===1){
+      const lastId=currentMsgsCache.length?Number(currentMsgsCache[currentMsgsCache.length-1].id):null;
+      ws.send(JSON.stringify({type:"group_read_ack",group_id:currentGroupId,last_id:lastId}));
+    }
   }
 }
 document.addEventListener('visibilitychange', ()=>{
@@ -3067,23 +3127,22 @@ document.addEventListener('visibilitychange', ()=>{
     requestAnimationFrame(()=>{
       if(document.body) void document.body.offsetHeight;
     });
-    if(currentChat && currentGroupId===null) sendReadAckIfVisible(currentChat);
-    else if(currentGroupId!==null && ws && ws.readyState===1){
-      const grp=groupsList.find(x=>x.id===currentGroupId);
-      if(grp){grp.unread_count=0;renderUsers();}
-      const lastId=currentMsgsCache.length?Number(currentMsgsCache[currentMsgsCache.length-1].id):null;
-      ws.send(JSON.stringify({type:"group_read_ack",group_id:currentGroupId,last_id:lastId}));
-    }
+    _markActiveChatReadIfFocused();
   }
 });
+window.addEventListener('focus', _markActiveChatReadIfFocused);
 
 function getAudioCtx(){
-    if(!audioCtx) audioCtx = new(window.AudioContext||window.webkitAudioContext)();
-    if(audioCtx.state === 'suspended') audioCtx.resume();
+    if(!audioCtx || audioCtx.state === 'closed') audioCtx = new(window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state === 'suspended') audioCtx.resume().catch(()=>{});
     return audioCtx;
 }
-document.addEventListener('click', () => {
-    if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+function _unlockAllToneContexts(){
+    if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(()=>{});
+    if(window._cattyToneCtx && window._cattyToneCtx.state === 'suspended') window._cattyToneCtx.resume().catch(()=>{});
+}
+['pointerdown', 'keydown', 'touchstart', 'click'].forEach((evtName) => {
+    document.addEventListener(evtName, _unlockAllToneContexts, { passive: true });
 });
 
 function playMessageSound(){
@@ -3404,7 +3463,7 @@ function getClientAppVersion(){
     const saved=sessionStorage.getItem('catty_client_exe_version');
     if(saved) return saved;
   }catch(e){}
-  return window.CATTY_APP_VERSION || '2.6.2';
+  return window.CATTY_APP_VERSION || '2.6.3';
 }
 
 function updateAppVersionLabels(){
@@ -3496,7 +3555,17 @@ async function checkAppUpdates(silent=false){
   }
 }
 
+let _hostWindowReadySent = false;
+function _signalHostWindowReady(endpoint="/host/window/ready"){
+  if(_hostWindowReadySent || window.IS_CALL_WINDOW) return;
+  const tok = window.CATTY_LOCAL_AGENT?.token || "";
+  if(!tok || (location.hostname !== "127.0.0.1" && location.hostname !== "localhost")) return;
+  _hostWindowReadySent = true;
+  fetch(endpoint, {method:"POST", headers:{"X-Catty-Agent-Token": tok}}).catch(()=>{});
+}
+
 function _hideBootSplash(immediate=false){
+  _signalHostWindowReady("/host/window/painted");
   const sp=$("catty-boot-splash");
   if(!sp || sp.dataset.hidden) return;
   sp.dataset.hidden="1";
@@ -3508,18 +3577,12 @@ function _hideBootSplash(immediate=false){
   sp.classList.add("hiding");
   setTimeout(()=>{ if(sp) sp.style.display="none"; }, 280);
 }
-setTimeout(_hideBootSplash, 6500);
+setTimeout(()=>{ _signalHostWindowReady("/host/window/ready"); _hideBootSplash(false); }, 6500);
 
 async function renderHostIpBanner(){
   const banner=$("host-ip-banner");
   const codeEl=$("host-ip-code");
   if(!banner || !codeEl) return;
-  try{
-    if(sessionStorage.getItem("catty_host_banner_dismissed")==="1"){
-      banner.style.display="none";
-      return;
-    }
-  }catch(e){}
   const isLocal = (location.hostname === "127.0.0.1" || location.hostname === "localhost");
   if(!isLocal){
     banner.style.display="none";
@@ -3532,25 +3595,21 @@ async function renderHostIpBanner(){
       if(r.ok) info = await r.json();
     }catch(e){}
   }
-  if(!info || !info.address){
+  const bannerAddr = info ? (info.addr || info.address || "") : "";
+  if(!info || !bannerAddr){
     banner.style.display="none";
     return;
   }
-  banner.classList.toggle("warn", !info.radmin_found);
-  banner.dataset.addr = info.address;
-  codeEl.textContent = info.radmin_found
-    ? `Сервер: ${info.address}`
-    : `Radmin VPN не найден (${info.address})`;
-  codeEl.title = info.radmin_found
-    ? `Адрес для друзей: ${info.address}`
-    : `Radmin VPN не найден — используется локальный IP ${info.address}`;
+  const radminFound = Boolean(info.is_radmin ?? info.radmin_found);
+  banner.classList.toggle("warn", !radminFound);
+  banner.dataset.addr = bannerAddr;
+  codeEl.textContent = radminFound
+    ? `Сервер: ${bannerAddr}`
+    : `Radmin VPN не найден (${bannerAddr})`;
+  codeEl.title = radminFound
+    ? `Адрес для друзей: ${bannerAddr}`
+    : `Radmin VPN не найден — используется локальный IP ${bannerAddr}`;
   banner.style.display="flex";
-}
-
-function dismissHostIpBanner(){
-  const banner=$("host-ip-banner");
-  if(banner) banner.style.display="none";
-  try{ sessionStorage.setItem("catty_host_banner_dismissed", "1"); }catch(e){}
 }
 
 async function copyHostIpAddress(){
@@ -3594,8 +3653,9 @@ window.onload=async()=>{
     }
   }finally{
     if(typeof clearHeaderMiniFocus==='function') clearHeaderMiniFocus(500);
+    _signalHostWindowReady("/host/window/ready");
     requestAnimationFrame(()=>{
-      setTimeout(()=>_hideBootSplash(false), 120);
+      setTimeout(()=>_hideBootSplash(false), 80);
     });
   }
 };
@@ -3667,20 +3727,25 @@ async function ensureAndUploadKeys(){
     }
   }catch(e){}
 
+  let serverBackupDecryptFailed = false;
   if(serverBackup && sessionKeyUnlockPass){
     try{
       const srvRing = await decryptKeyBackupPayload(serverBackup, sessionKeyUnlockPass);
       ring = mergeKeyrings(ring, srvRing) || srvRing;
-      saveKeyringSync(ring, me);
-    }catch(e){}
+      await saveKeyring(ring, me);
+    }catch(e){
+      serverBackupDecryptFailed = true;
+    }
   }
 
   if(!ring || !ring.keys || ring.keys.length === 0){
-    if(serverBackup && !sessionKeyUnlockPass){
-      // Локальные ключи пропали при авто-входе, но есть бэкап на сервере — не затираем его новым ключом!
+    if(serverBackup && (!sessionKeyUnlockPass || serverBackupDecryptFailed)){
+      // Локальные ключи пропали, но есть бэкап на сервере — не затираем его новым ключом!
       _pendingServerKeyBackupJson = serverBackup;
       $("key-unlock-pass").value = "";
-      $("key-unlock-err").textContent = "";
+      $("key-unlock-err").textContent = serverBackupDecryptFailed
+        ? "Не удалось расшифровать резервную копию текущим паролем — введите прежний пароль от бэкапа"
+        : "";
       $("key-unlock-modal").style.display = "flex";
       return;
     }
@@ -3695,9 +3760,9 @@ async function ensureAndUploadKeys(){
   }
 
   const pubStr = await _uploadActiveKeyToServer(ring);
-  if(sessionKeyUnlockPass){
+  if(sessionKeyUnlockPass && !serverBackupDecryptFailed){
     await syncEncryptedKeyBackupWithCachedPass(pubStr);
-  }else if(rotatedWithoutPass && me){
+  }else if((rotatedWithoutPass || serverBackupDecryptFailed) && me){
     try{ localStorage.setItem(`catty_backup_dirty_${me}`, '1'); }catch(e){}
   }
   if(typeof refreshSettingsKeyStatus === 'function') refreshSettingsKeyStatus();
@@ -3707,7 +3772,7 @@ async function ensureAndUploadKeys(){
 let _keyRotationMonitorTimer = null;
 let _keyRotationRunning = false;
 async function _checkBackgroundKeyRotation(){
-  if(_keyRotationRunning || !me || !token) return;
+  if(_keyRotationRunning || !me || !authToken) return;
   _keyRotationRunning = true;
   try{
     const rot = await rotateKeyring(me, false);
@@ -3738,12 +3803,16 @@ async function submitKeyUnlock(){
   if(!pass){ $("key-unlock-err").textContent = "Введите пароль"; return; }
   if(!_pendingServerKeyBackupJson){ $("key-unlock-modal").style.display="none"; return; }
   try{
-    await importKeyBackup(_pendingServerKeyBackupJson, pass, me);
+    const imp = await importKeyBackup(_pendingServerKeyBackupJson, pass, me);
     sessionKeyUnlockPass = pass;
     _pendingServerKeyBackupJson = null;
     $("key-unlock-modal").style.display = "none";
     const ring = await loadKeyring(me);
-    await _uploadActiveKeyToServer(ring);
+    const pubStr = await _uploadActiveKeyToServer(ring);
+    const isDirty = (() => { try{ return localStorage.getItem(`catty_backup_dirty_${me}`) === '1'; }catch(e){ return false; } })();
+    if(isDirty || (imp && imp.hadLocalDiff)){
+      await syncEncryptedKeyBackupWithCachedPass(pubStr).catch(()=>{});
+    }
     if(typeof refreshSettingsKeyStatus === 'function') refreshSettingsKeyStatus();
     if(typeof loadAndSyncUserSettings === 'function') await loadAndSyncUserSettings().catch(()=>{});
     await decryptSidebarPreviews();
@@ -3855,7 +3924,6 @@ function startApp(){
   $("admin-btn").style.display = (myRole === "host") ? "flex" : "none";
   loadUserPrefs();
   if(typeof updateGlobalDndUI==='function') updateGlobalDndUI();
-  renderHostIpBanner();
   loadUserLocalCaches();
   if(typeof applyCallAudioFromStorage==='function') applyCallAudioFromStorage();
   if(typeof syncHotkeyDynamicLabels==='function') syncHotkeyDynamicLabels();
@@ -4001,6 +4069,7 @@ async function loadAdminStats(){
 async function openAdminPanel(){
   $("admin-modal").style.display="flex";
   switchAdminTab('users');
+  renderHostIpBanner();
   if(adminInterval) clearInterval(adminInterval);
   refreshAdminData();
   adminInterval=setInterval(refreshAdminData, 2000);
@@ -4305,7 +4374,8 @@ async function submitKeyBackup(){
       showCustomAlert("Готово","Резервная копия ключей сохранена.");
     }else{
       const txt=$("kb-text").value.trim();
-      const newPub=await importKeyBackup(txt, pass, me);
+      const imp=await importKeyBackup(txt, pass, me);
+      const newPub=typeof imp === 'string' ? imp : imp.pubStr;
       const kid=await getKeyId(newPub);
       await fetch("/keys/upload",{
         method:"POST",
@@ -5463,14 +5533,17 @@ function connectWS(){
           ? formatSidebarPreview(d.text, d.msg_type || 'text')
           : (d.msg_type === 'text' ? d.text : '📎 Медиафайл');
 
+        const isForegroundWindow = _isWindowForegroundActive();
         const isActiveDm = currentGroupId===null && ((d.from===currentChat&&d.to===me)||(d.from===me&&d.to===currentChat));
+        const isVisibleDm = isActiveDm && isForegroundWindow;
         const prevUnread = lastMessages[peer]?.unread || 0;
-        lastMessages[peer]={text:previewText,msgType:d.msg_type,time:(d.created_at||'').slice(11,16),unread:(isActiveDm||d.from===me)?0:prevUnread+1};
+        lastMessages[peer]={text:previewText,msgType:d.msg_type,time:(d.created_at||'').slice(11,16),unread:(isVisibleDm||d.from===me)?0:prevUnread+1};
         if(isActiveDm){
           addMsg(d,d.from===me,false);
-          if(d.from!==me&&currentChat===d.from) sendReadAckIfVisible(d.from);
-        }else if(d.to===me && d.from!==me) {
-          notifyIncomingMessage(d.from, previewText, chatPrefKey('dm', d.from), d.from, 'dm', d.from);
+          if(isVisibleDm && d.from!==me && currentChat===d.from) sendReadAckIfVisible(d.from);
+        }
+        if(!isVisibleDm && d.to===me && d.from!==me){
+          notifyIncomingMessage(getDisplayName(d.from), previewText, chatPrefKey('dm', d.from), d.from, 'dm', d.from);
         }
         maybeAutoDownloadIncomingFile(d, d.from);
         if(currentCallWith&&(d.from===currentCallWith||d.to===currentCallWith))addCallChatMsg(d);
@@ -5481,8 +5554,14 @@ function connectWS(){
       case "edit_message":
         {
           const editPeer = d.from === me ? d.to : d.from;
-          if(d.text && (d.text.startsWith("ENC:") || d.text.startsWith("ENC2:") || d.text.startsWith("ENC3:"))){
-            try{ d.text = await decryptPayloadText(editPeer, d.text); }catch(e){ d.text = "🔒 [Не удалось расшифровать]"; }
+          if(d.text && (d.text.startsWith("E2EEFILE:") || d.text.startsWith("ENC:") || d.text.startsWith("ENC2:") || d.text.startsWith("ENC3:"))){
+            if(d.text.startsWith("E2EEFILE:") && typeof decryptAndUnpackMessage === 'function'){
+              const tmpMsg = Object.assign({ msg_type: 'text' }, d);
+              await decryptAndUnpackMessage(tmpMsg, editPeer, false);
+              d.text = tmpMsg.text;
+            }else{
+              try{ d.text = await decryptPayloadText(editPeer, d.text); }catch(e){ d.text = "🔒 [Не удалось расшифровать]"; }
+            }
           }
           const cm = currentMsgsCache.find(x => Number(x.id) === Number(d.id) && !x.group_id);
           if(cm){ cm.text = d.text; cm.edited_at = d.edited_at; }
@@ -5618,9 +5697,16 @@ function connectWS(){
                 await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
               }
               await pc.setRemoteDescription(offerSdp);
+              ensureOutgoingTransceiverDirections(pc, hasLocalOutgoingVideo(), Boolean(window.CattyRemote?.state?.sysAudioTrack));
               const answer=await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(pc.localDescription || answer), "sig");
+              const ansToSend=_tuneSdpDesc(answer);
+              await pc.setLocalDescription(ansToSend).catch(()=>pc.setLocalDescription(answer));
+              const descToSend=_tuneSdpDesc(_toPlainSignalObj(pc.localDescription || answer));
+              await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig");
+              if(isScreenSharing){
+                sendCallMediaState(true, true, getLocalSysAudioMeta());
+                window.CattyRemote?.broadcastShareState();
+              }
               updateCallUIForType();
             }catch(e){console.warn("re-offer error:",e)}
           }else{
@@ -5655,6 +5741,11 @@ function connectWS(){
               pendingIce = [];
               callAnswered = true;
               auditActiveCallCompat(d.from, false);
+              if(isScreenSharing){
+                sendCallMediaState(true, true, getLocalSysAudioMeta());
+                window.CattyRemote?.broadcastShareState();
+              }
+              if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
             } catch(e){}
           }
         });
@@ -5684,8 +5775,15 @@ function connectWS(){
         }
         if(pc && currentCallWith===d.from){
           remoteVideoActive=Boolean(d.video);
-          if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
+          if(d.sys_audio_stream_id!==undefined) remoteSysAudioStreamId = d.sys_audio_stream_id || null;
+          if(d.sys_audio_track_id!==undefined) remoteSysAudioTrackId = d.sys_audio_track_id || null;
+          if(!d.screen){
+            remoteSysAudioStreamId = null;
+            remoteSysAudioTrackId = null;
+            remoteScreenOrigStreamId = null;
+          }
           window.CattyRemote?.onRemoteScreenState(Boolean(d.screen));
+          if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
         }
         break;
       case "call_remote_signal":
@@ -5887,6 +5985,8 @@ function connectWS(){
             ? ('📊 ' + (d.poll?.question || 'Опрос'))
             : (typeof formatSidebarPreview === 'function' ? formatSidebarPreview(d.text, d.msg_type || 'text') : 'Сообщение');
           const gIdx=groupsList.findIndex(x=>x.id===d.group_id);
+          const isForegroundWindow = _isWindowForegroundActive();
+          const isVisibleGroup = currentGroupId===d.group_id && isForegroundWindow;
           if(gIdx>=0){
             groupsList[gIdx].last={
               id: Number(d.id),
@@ -5895,16 +5995,17 @@ function connectWS(){
               msg_type:d.msg_type,
               time:(d.created_at||'').slice(11,16)
             };
-            if(currentGroupId!==d.group_id && d.sender!==me){
+            if(!isVisibleGroup && d.sender!==me){
               groupsList[gIdx].unread_count=(groupsList[gIdx].unread_count||0)+1;
             }
           }
           if(currentGroupId===d.group_id){
             addMsg(d, d.sender===me, true);
-            if(!document.hidden && ws && ws.readyState===1){
+            if(isVisibleGroup && ws && ws.readyState===1){
               ws.send(JSON.stringify({type:"group_read_ack",group_id:d.group_id,last_id:Number(d.id)}));
             }
-          }else if(d.sender!==me){
+          }
+          if(!isVisibleGroup && d.sender!==me){
             const gName=gIdx>=0?groupsList[gIdx].name:'Группа';
             notifyIncomingMessage(gName, `${getDisplayName(d.sender)}: ${gPreview}`, chatPrefKey('group', d.group_id), d.sender, 'group', d.group_id);
           }
@@ -5922,7 +6023,7 @@ function connectWS(){
         if(currentGroupId===d.group_id){
           const cm = currentMsgsCache.find(x => Number(x.id)===Number(d.id) && x.group_id);
           const mw = document.querySelector(`.msg-wrapper[data-msgid="${d.id}"][data-group-id="${d.group_id}"]`);
-          const senderName = cm?.sender || mw?.dataset?.sender || '';
+          const senderName = d.sender || cm?.sender || mw?.dataset?.sender || '';
           let newPlain = d.text;
           if(newPlain && newPlain.startsWith("GENC1:") && senderName){
             try{ newPlain = await decryptGroupPayloadText(d.group_id, senderName, newPlain); }catch(e){ newPlain = "🔒 [Нет доступа]"; }
@@ -6139,6 +6240,16 @@ function connectWS(){
         }
         if(groupCallId===d.group_id && d.from && d.from!==me){
           groupPeerVideoActive.set(d.from, Boolean(d.video));
+          groupPeerScreenActive.set(d.from, Boolean(d.screen));
+          if(d.screen){
+            groupPeerSysAudioMeta.set(d.from, {
+              streamId: d.sys_audio_stream_id || null,
+              trackId: d.sys_audio_track_id || null
+            });
+          }else{
+            groupPeerSysAudioMeta.delete(d.from);
+            groupPeerScreenVideoStreamIds.delete(d.from);
+          }
           const gTile=$("gc-grid")?.querySelector(`.gc-tile[data-peer="${CSS.escape(d.from)}"]`);
           if(gTile) gTile.classList.toggle("screen-tile", Boolean(d.screen));
           const rf=groupPeerRefreshFns.get(d.from);
@@ -8244,11 +8355,90 @@ function applyCallAudioFromStorage(){
     if($("screen-quality-select")) $("screen-quality-select").value=savedSq;
     const savedAq=getSc('catty_audio_quality')||'auto';
     if($("audio-quality-select")) $("audio-quality-select").value=savedAq;
+    let savedScrMode=getSc('catty_screen_audio_mode');
+    if(!savedScrMode){
+      const legAec=getSc('catty_screen_audio_aec');
+      savedScrMode = (legAec === '0') ? 'browser_pure' : 'wasapi_pure';
+    }
+    const scrSel=$("screen-audio-mode-select");
+    if(scrSel){
+      scrSel.value = Array.from(scrSel.options).some(o=>o.value===savedScrMode) ? savedScrMode : 'wasapi_pure';
+    }
+    const duckOn = getSc('catty_call_ducking_enabled') === '1';
+    if($("call-ducking-toggle")) $("call-ducking-toggle").checked = duckOn;
+    const duckLvl = Math.max(0, Math.min(100, parseInt(getSc('catty_call_ducking_level') || '50', 10) || 50));
+    if($("call-ducking-level")) $("call-ducking-level").value = String(duckLvl);
+    if($("call-ducking-val")) $("call-ducking-val").textContent = String(duckLvl);
     selectedSpeakerId=getSc('catty_speaker_id')||null;
     currentMicId=getSc('catty_mic_id')||null;
     currentCamId=getSc('catty_cam_id')||null;
   }catch(e){}
   updateManualNoiseSliderVisibility();
+  updateCallDuckingSliderVisibility();
+}
+function getScreenAudioModePref(){
+  const sel = $("screen-audio-mode-select");
+  if(sel && sel.value) return sel.value;
+  const saved = typeof cattyGetScopedItem==='function' ? cattyGetScopedItem('catty_screen_audio_mode') : localStorage.getItem('catty_screen_audio_mode');
+  if(saved) return saved;
+  const legAec = typeof cattyGetScopedItem==='function' ? cattyGetScopedItem('catty_screen_audio_aec') : localStorage.getItem('catty_screen_audio_aec');
+  return legAec === '0' ? 'browser_pure' : 'wasapi_pure';
+}
+window.getScreenAudioModePref = getScreenAudioModePref;
+function getScreenAudioEchoCancelPref(){
+  return getScreenAudioModePref() === 'browser_aec';
+}
+window.getScreenAudioEchoCancelPref = getScreenAudioEchoCancelPref;
+function onScreenAudioModeChange(val){
+  const valid = ['wasapi_pure', 'wasapi_force', 'browser_pure', 'browser_aec'];
+  const mode = valid.includes(val) ? val : 'wasapi_pure';
+  if(typeof cattySetScopedItem==='function'){
+    cattySetScopedItem('catty_screen_audio_mode', mode, 'calls');
+    cattySetScopedItem('catty_screen_audio_aec', mode === 'browser_aec' ? '1' : '0', 'calls');
+  }
+  if(typeof scheduleSettingsSync==='function') scheduleSettingsSync();
+  const sysKind = window.CattyRemote?.state?.sysAudioSourceKind || '';
+  const sysTrack = window.CattyRemote?.state?.sysAudioTrack || screenStream?.getAudioTracks?.()[0] || gcScreenStream?.getAudioTracks?.()[0] || null;
+  if(sysTrack && sysKind !== 'wasapi' && typeof sysTrack.applyConstraints === 'function'){
+    sysTrack.applyConstraints({
+      echoCancellation: mode === 'browser_aec',
+      noiseSuppression: false,
+      autoGainControl: false
+    }).catch(()=>{});
+  }
+}
+function updateCallDuckingSliderVisibility(){
+  const tgl = $("call-ducking-toggle");
+  const wrap = $("call-ducking-slider-wrap");
+  if(!tgl || !wrap) return;
+  wrap.style.display = tgl.checked ? 'block' : 'none';
+}
+let _lastDuckingSentKey = '';
+function syncCallAudioDuckingState(activeOpt, keepalive = false){
+  const inCall = (typeof activeOpt === 'boolean') ? activeOpt : Boolean(pc || currentCallWith || groupCallId !== null);
+  const tgl = $("call-ducking-toggle");
+  const want = Boolean(inCall && tgl && tgl.checked);
+  const lvlEl = $("call-ducking-level");
+  const lvl = Math.max(0, Math.min(100, parseInt((lvlEl && lvlEl.value) || (typeof cattyGetScopedItem==='function' ? cattyGetScopedItem('catty_call_ducking_level') : null) || '50', 10) || 0));
+  const key = want ? `1:${lvl}` : '0:100';
+  if(want && _lastDuckingSentKey === key && !keepalive) return;
+  if(!want && _lastDuckingSentKey === '0:100' && !keepalive) return;
+  _lastDuckingSentKey = key;
+  window.CattyRemote?.localAgent?.setAudioDucking(want, lvl, keepalive);
+}
+function onCallDuckingToggleChange(checked){
+  const on = Boolean(checked);
+  updateCallDuckingSliderVisibility();
+  if(typeof cattySetScopedItem==='function') cattySetScopedItem('catty_call_ducking_enabled', on ? '1' : '0', 'calls');
+  if(typeof scheduleSettingsSync==='function') scheduleSettingsSync();
+  syncCallAudioDuckingState();
+}
+function onCallDuckingLevelChange(val){
+  const num = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+  if($("call-ducking-val")) $("call-ducking-val").textContent = String(num);
+  if(typeof cattySetScopedItem==='function') cattySetScopedItem('catty_call_ducking_level', String(num), 'calls');
+  if(typeof scheduleSettingsSync==='function') scheduleSettingsSync();
+  syncCallAudioDuckingState();
 }
 applyCallAudioFromStorage();
 
@@ -8544,46 +8734,108 @@ function findMicAudioSender(p){
 function enhanceOpusMusicSdp(sdp){
   if(!sdp || typeof sdp !== 'string') return sdp;
   try{
-    const m = sdp.match(/a=rtpmap:(\d+)\s+opus\/48000\/2/i);
-    if(!m) return sdp;
-    const pt = m[1];
-    return sdp.replace(new RegExp(`(a=fmtp:${pt}\\s+[^\\r\\n]+)`), (line)=>{
-      let out = line;
-      if(!/stereo=1/.test(out)) out += ';stereo=1';
-      if(!/sprop-stereo=1/.test(out)) out += ';sprop-stereo=1';
-      return out;
-    });
+    let outSdp = sdp;
+    const matches = Array.from(sdp.matchAll(/a=rtpmap:(\d+)\s+opus\/48000\/2/gi));
+    if(!matches.length) return sdp;
+    for(const m of matches){
+      const pt = m[1];
+      const fmtpRe = new RegExp(`(a=fmtp:${pt}\\s+)([^\\r\\n]+)`, 'g');
+      if(fmtpRe.test(outSdp)){
+        outSdp = outSdp.replace(new RegExp(`(a=fmtp:${pt}\\s+)([^\\r\\n]+)`, 'g'), (_all, prefix, params)=>{
+          let p = params.trim();
+          if(!/(?:^|;)stereo=1(?:;|$)/.test(p)) p = p.replace(/(?:^|;)stereo=\d+/g, '').replace(/^;|;$/g, '') + ';stereo=1';
+          if(!/(?:^|;)sprop-stereo=1(?:;|$)/.test(p)) p = p.replace(/(?:^|;)sprop-stereo=\d+/g, '').replace(/^;|;$/g, '') + ';sprop-stereo=1';
+          if(!/(?:^|;)usedtx=0(?:;|$)/.test(p)) p = p.replace(/(?:^|;)usedtx=\d+/g, '').replace(/^;|;$/g, '') + ';usedtx=0';
+          if(/maxaveragebitrate=\d+/.test(p)){
+            p = p.replace(/maxaveragebitrate=(\d+)/g, (_m2, val)=> `maxaveragebitrate=${Math.max(256000, parseInt(val, 10) || 256000)}`);
+          }else{
+            p += ';maxaveragebitrate=256000';
+          }
+          return prefix + p.replace(/;;+/g, ';').replace(/^;/, '');
+        });
+      }else{
+        outSdp = outSdp.replace(
+          new RegExp(`(a=rtpmap:${pt}\\s+opus\\/48000\\/2[^\\r\\n]*\\r?\\n)`, 'i'),
+          `$1a=fmtp:${pt} minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;usedtx=0;maxaveragebitrate=256000\r\n`
+        );
+      }
+    }
+    return outSdp;
   }catch(e){
     return sdp;
   }
 }
 
-async function attachDedicatedSystemAudioToPeers(peers, sysAudioTrack, ownerStream){
+function _tuneSdpDesc(desc){
+  if(!desc || typeof desc.sdp !== 'string') return desc;
+  const tuned = enhanceOpusMusicSdp(desc.sdp);
+  return tuned !== desc.sdp ? { type: desc.type, sdp: tuned } : { type: desc.type, sdp: desc.sdp };
+}
+
+function _findSysAudioTransceiver(p, sysSender){
+  if(!p || typeof p.getTransceivers !== 'function') return null;
+  const trans = p.getTransceivers();
+  if(sysSender){
+    const match = trans.find(tr => tr.sender === sysSender);
+    if(match) return match;
+  }
+  const micSnd = findMicAudioSender(p);
+  return trans.find(tr =>
+    tr.sender &&
+    tr.sender !== micSnd &&
+    ((tr.sender.track && tr.sender.track.kind === 'audio') || (tr.receiver && tr.receiver.track && tr.receiver.track.kind === 'audio'))
+  ) || null;
+}
+
+function _getDesiredSysAudioBitrate(){
+  const v = $("audio-quality-select")?.value || 'auto';
+  if(v === 'auto') return 256000;
+  const parsed = parseInt(v, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(128000, parsed) : 256000;
+}
+
+async function attachDedicatedSystemAudioToPeers(peers, sysAudioTrack, ownerStream, opts = {}){
   const needsOffer = new Set();
   if(!sysAudioTrack) return needsOffer;
+  const sourceKind = (opts && opts.sourceKind) || window.CattyRemote?.state?.sysAudioSourceKind || 'browser_pure';
+  const aecOn = sourceKind === 'browser_aec';
   try{ sysAudioTrack.contentHint = 'music'; }catch(e){}
-  if(typeof sysAudioTrack.applyConstraints === 'function'){
+  if(sourceKind !== 'wasapi' && typeof sysAudioTrack.applyConstraints === 'function'){
     await sysAudioTrack.applyConstraints({
-      echoCancellation: false,
+      echoCancellation: aecOn,
       noiseSuppression: false,
       autoGainControl: false
     }).catch(()=>{});
   }
+  const sysStream = ownerStream || new MediaStream([sysAudioTrack]);
+  const targetBitrate = _getDesiredSysAudioBitrate();
   for(const p of (peers || [])){
     if(!p) continue;
     let sysSender = pcSysAudioSenders.get(p);
     const aliveSenders = p.getSenders();
-    if(sysSender && aliveSenders.includes(sysSender)){
+    const tr = _findSysAudioTransceiver(p, (sysSender && aliveSenders.includes(sysSender)) ? sysSender : null);
+    if(tr && tr.sender){
+      sysSender = tr.sender;
+      pcSysAudioSenders.set(p, sysSender);
+      await sysSender.replaceTrack(sysAudioTrack).catch(()=>{});
+      if(tr.direction === 'recvonly' || tr.direction === 'inactive'){
+        try{ tr.direction = 'sendrecv'; }catch(_e){}
+      }
+      const curDir = tr.currentDirection || tr.direction || '';
+      if(curDir !== 'sendrecv' && curDir !== 'sendonly'){
+        needsOffer.add(p);
+      }
+    }else if(sysSender && aliveSenders.includes(sysSender)){
       await sysSender.replaceTrack(sysAudioTrack).catch(()=>{});
     }else{
-      sysSender = p.addTrack(sysAudioTrack, ownerStream || new MediaStream([sysAudioTrack]));
+      sysSender = p.addTrack(sysAudioTrack, sysStream);
       pcSysAudioSenders.set(p, sysSender);
       needsOffer.add(p);
     }
     try{
       const pr = sysSender.getParameters();
       if(!pr.encodings || pr.encodings.length === 0) pr.encodings = [{}];
-      pr.encodings[0].maxBitrate = 160000;
+      pr.encodings[0].maxBitrate = targetBitrate;
       await sysSender.setParameters(pr);
     }catch(e){}
   }
@@ -8844,19 +9096,18 @@ async function switchDevice(kind,deviceId){
     if(groupCallId===null && !localVideoStream) localVideoStream=vTarget;
 
     for(const p of peers){
-      const sender=findVideoSender(p);
-      if(sender) await sender.replaceTrack(nt);
-      else{
-        const added=p.addTrack(nt, vTarget);
-        pcVideoSenders.set(p, added);
+      const needOffer = await setPeerVideoTrack(p, nt, vTarget);
+      if(needOffer){
+        if(p.signalingState !== 'stable') await p.setLocalDescription({type:'rollback'}).catch(()=>{});
         const o=await p.createOffer();await p.setLocalDescription(o);
+        const descToSend = _toPlainSignalObj(p.localDescription || o);
         if(groupCallId!==null){
           const targetPeer=Array.from(groupPcs.entries()).find(([,conn])=>conn===p)?.[0];
           if(targetPeer && ws && ws.readyState===1){
-            sendEncryptedSignalPacket(targetPeer, {type:"group_call_offer",group_id:groupCallId,to:targetPeer,call_type:groupCallType}, "e2ee_sdp", o, `gsig:${groupCallId}`).catch(()=>{});
+            sendEncryptedSignalPacket(targetPeer, {type:"group_call_offer",group_id:groupCallId,to:targetPeer,call_type:groupCallType,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, `gsig:${groupCallId}`).catch(()=>{});
           }
         }else if(currentCallWith && ws && ws.readyState===1){
-          sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:currentCallType}, "e2ee_sdp", o, "sig").catch(()=>{});
+          sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:currentCallType,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig").catch(()=>{});
         }
       }
     }
@@ -8970,9 +9221,22 @@ function changeAudioQuality(){
   const v=$("audio-quality-select").value;
   if(typeof cattySetScopedItem==='function') cattySetScopedItem('catty_audio_quality', v, 'calls');
   if(typeof scheduleSettingsSync==='function') scheduleSettingsSync();
-  if(!getActiveCallPeers().length)return;
-  if(v==='auto')return;
-  const b=parseInt(v,10);if(b)applyBitrate('audio',b);
+  const peers=getActiveCallPeers();
+  if(!peers.length)return;
+  const micBitrate = v==='auto' ? 128000 : (parseInt(v,10) || 128000);
+  applyBitrate('audio', micBitrate);
+  const sysBitrate = _getDesiredSysAudioBitrate();
+  for(const p of peers){
+    const s = pcSysAudioSenders.get(p);
+    if(s && s.track){
+      try{
+        const pr=s.getParameters();
+        if(!pr.encodings||pr.encodings.length===0) pr.encodings=[{}];
+        pr.encodings[0].maxBitrate=sysBitrate;
+        s.setParameters(pr).catch(()=>{});
+      }catch(e){}
+    }
+  }
 }
 
 async function changeNoiseSuppression(){
@@ -9098,6 +9362,17 @@ document.addEventListener('fullscreenchange', ()=>{
   }
 })();
 
+function findVideoTransceiver(p){
+  if(!p || typeof p.getTransceivers !== 'function') return null;
+  const trans = p.getTransceivers();
+  const saved = pcVideoSenders.get(p);
+  return trans.find(tr =>
+    (saved && tr.sender === saved) ||
+    (tr.sender && tr.sender.track && tr.sender.track.kind === 'video') ||
+    (tr.receiver && tr.receiver.track && tr.receiver.track.kind === 'video')
+  ) || null;
+}
+
 function findVideoSender(p){
   if(!p) return null;
   const byTrack=p.getSenders().find(s=>s.track&&s.track.kind==='video');
@@ -9105,11 +9380,7 @@ function findVideoSender(p){
     pcVideoSenders.set(p, byTrack);
     return byTrack;
   }
-  const trans=typeof p.getTransceivers==='function' ? p.getTransceivers() : [];
-  const byTrans=trans.find(tr=>
-    (tr.sender&&tr.sender.track&&tr.sender.track.kind==='video') ||
-    (tr.receiver&&tr.receiver.track&&tr.receiver.track.kind==='video')
-  );
+  const byTrans=findVideoTransceiver(p);
   if(byTrans && byTrans.sender){
     pcVideoSenders.set(p, byTrans.sender);
     return byTrans.sender;
@@ -9117,51 +9388,201 @@ function findVideoSender(p){
   return pcVideoSenders.get(p) || null;
 }
 
-function sendCallMediaState(hasVideo, isScreen){
+async function setPeerVideoTrack(p, newTrack, ownerStream){
+  if(!p) return false;
+  const tr = findVideoTransceiver(p);
+  const sender = (tr && tr.sender) || findVideoSender(p);
+  if(sender){
+    await sender.replaceTrack(newTrack).catch(()=>{});
+    pcVideoSenders.set(p, sender);
+    if(newTrack && tr){
+      if(tr.direction === 'recvonly' || tr.direction === 'inactive'){
+        try{ tr.direction = 'sendrecv'; }catch(_e){}
+      }
+      const curDir = tr.currentDirection || tr.direction || '';
+      if(curDir !== 'sendrecv' && curDir !== 'sendonly'){
+        return true;
+      }
+    }
+    return false;
+  }
+  if(!newTrack) return false;
+  const added = p.addTrack(newTrack, ownerStream || new MediaStream([newTrack]));
+  pcVideoSenders.set(p, added);
+  return true;
+}
+
+function ensureOutgoingTransceiverDirections(p, hasOutVideo, hasOutSysAudio){
+  if(!p || typeof p.getTransceivers !== 'function') return;
+  const vTr = hasOutVideo ? findVideoTransceiver(p) : null;
+  if(vTr && (vTr.direction === 'recvonly' || vTr.direction === 'inactive')){
+    try{ vTr.direction = 'sendrecv'; }catch(_e){}
+  }
+  if(hasOutSysAudio){
+    const sysTr = _findSysAudioTransceiver(p, pcSysAudioSenders.get(p));
+    if(sysTr && (sysTr.direction === 'recvonly' || sysTr.direction === 'inactive')){
+      try{ sysTr.direction = 'sendrecv'; }catch(_e){}
+    }
+  }
+}
+
+function hasLocalOutgoingVideo(){
+  if(groupCallId !== null){
+    return gcIsScreenSharing || (!gcIsCamOff && Boolean(gcLocalVideoStream && gcLocalVideoStream.getVideoTracks().length > 0));
+  }
+  return isScreenSharing || (!isCamOff && Boolean(localVideoStream && localVideoStream.getVideoTracks().length > 0));
+}
+
+function getLocalSysAudioMeta(){
+  const activeScr = groupCallId !== null ? gcScreenStream : screenStream;
+  const sysTrack = window.CattyRemote?.state?.sysAudioTrack || activeScr?.getAudioTracks?.()[0] || null;
+  return {
+    sys_audio_stream_id: activeScr ? (activeScr.id || '') : '',
+    sys_audio_track_id: sysTrack ? (sysTrack.id || '') : ''
+  };
+}
+
+function sendCallMediaState(hasVideo, isScreen, extra){
   if(ws && ws.readyState===1 && currentCallWith){
-    ws.send(JSON.stringify({
+    ws.send(JSON.stringify(Object.assign({
       type:"call_media_state",
       to:currentCallWith,
       video:Boolean(hasVideo),
       screen:Boolean(isScreen)
-    }));
+    }, extra || {})));
   }
 }
 
-function sendGroupCallMediaState(hasVideo, isScreen){
+function sendGroupCallMediaState(hasVideo, isScreen, extra){
   if(ws && ws.readyState===1 && groupCallId!==null){
-    ws.send(JSON.stringify({
+    ws.send(JSON.stringify(Object.assign({
       type:"group_call_media_state",
       group_id:groupCallId,
       video:Boolean(hasVideo),
       screen:Boolean(isScreen)
-    }));
+    }, extra || {})));
   }
 }
 
 async function requestDisplayStreamWithSystemAudio(cfg){
   const videoConstraints = { width:{ideal:cfg.w}, height:{ideal:cfg.h}, frameRate:{ideal:cfg.fps} };
-  const audioCandidates = [
-    { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 },
-    { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    true,
-    false
+  const mode = getScreenAudioModePref();
+  const aecOn = (mode === 'browser_aec');
+  const audioOpts = {
+    echoCancellation: aecOn,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: 2,
+    sampleRate: 48000
+  };
+  const candidates = [
+    {
+      video: videoConstraints,
+      selfBrowserSurface: 'exclude',
+      systemAudio: 'include',
+      suppressLocalAudioPlayback: false,
+      audio: audioOpts
+    },
+    {
+      video: videoConstraints,
+      systemAudio: 'include',
+      audio: { echoCancellation: aecOn, noiseSuppression: false, autoGainControl: false }
+    },
+    {
+      video: videoConstraints,
+      audio: { echoCancellation: aecOn, noiseSuppression: false, autoGainControl: false }
+    },
+    { video: videoConstraints, audio: false }
   ];
   let lastErr = null;
-  for(const audioOpt of audioCandidates){
+  for(const opts of candidates){
     try{
-      return await navigator.mediaDevices.getDisplayMedia({
-        video: videoConstraints,
-        audio: audioOpt
-      });
+      return await navigator.mediaDevices.getDisplayMedia(opts);
     }catch(err){
       lastErr = err;
-      if(!err || (err.name !== 'OverconstrainedError' && err.name !== 'NotSupportedError' && err.name !== 'TypeError')){
+      if(err && (err.name === 'NotAllowedError' || err.name === 'AbortError')){
         throw err;
       }
     }
   }
   throw lastErr || new Error("getDisplayMedia failed");
+}
+
+async function acquirePureSystemAudioForShare(dispStream){
+  const mode = getScreenAudioModePref();
+  const browserTrack = dispStream?.getAudioTracks?.()[0] || null;
+  const vidTrack = dispStream?.getVideoTracks?.()[0] || null;
+  const surface = (vidTrack && typeof vidTrack.getSettings === 'function' ? vidTrack.getSettings().displaySurface : '') ||
+    (browserTrack && typeof browserTrack.getSettings === 'function' ? browserTrack.getSettings().displaySurface : '') ||
+    '';
+  const hasAgent = Boolean(window.CattyRemote?.localAgent?.available);
+  const isHostRole = hasAgent && window.CattyRemote.localAgent.role === 'host';
+
+  const stopBrowserAudio = () => {
+    if(!dispStream) return;
+    dispStream.getAudioTracks().forEach(t=>{
+      try{ t.stop(); }catch(_e){}
+      try{ dispStream.removeTrack(t); }catch(_e){}
+    });
+  };
+
+  if(mode === 'wasapi_force' && hasAgent && typeof window.CattyRemote?.startWasapiScreenAudio === 'function'){
+    try{
+      const wRes = await window.CattyRemote.startWasapiScreenAudio('auto');
+      if(wRes && wRes.track){
+        stopBrowserAudio();
+        return { track: wRes.track, ownerStream: wRes.stream || dispStream, sourceKind: 'wasapi', aecOn: false };
+      }
+    }catch(err){
+      console.warn("WASAPI force audio capture failed:", err);
+    }
+  }
+
+  if(mode === 'wasapi_pure' && hasAgent && typeof window.CattyRemote?.startWasapiScreenAudio === 'function'){
+    if(isHostRole){
+      try{
+        const wRes = await window.CattyRemote.startWasapiScreenAudio('auto');
+        if(wRes && wRes.track){
+          stopBrowserAudio();
+          return { track: wRes.track, ownerStream: wRes.stream || dispStream, sourceKind: 'wasapi', aecOn: false };
+        }
+      }catch(err){
+        console.warn("Host WASAPI audio capture failed, fallback to browser:", err);
+      }
+    }else if(!browserTrack){
+      // Client mode sharing a game/app Window (e.g., Roblox) where getDisplayMedia returns 0 audio tracks
+      try{
+        const wRes = await window.CattyRemote.startWasapiScreenAudio('auto');
+        if(wRes && wRes.track){
+          return { track: wRes.track, ownerStream: wRes.stream || dispStream, sourceKind: 'wasapi', aecOn: false };
+        }
+      }catch(err){
+        console.warn("Client WASAPI window audio capture failed:", err);
+      }
+    }else if(surface !== 'browser'){
+      // Client mode sharing Monitor: try Process Loopback (excludes Catty browser voices) first, else keep pure browser audio
+      try{
+        const wRes = await window.CattyRemote.startWasapiScreenAudio('process');
+        if(wRes && wRes.track){
+          stopBrowserAudio();
+          return { track: wRes.track, ownerStream: wRes.stream || dispStream, sourceKind: 'wasapi', aecOn: false };
+        }
+      }catch(_err){
+        // Keep browserTrack with echoCancellation: false
+      }
+    }
+  }
+
+  if(browserTrack){
+    const aecOn = (mode === 'browser_aec');
+    return {
+      track: browserTrack,
+      ownerStream: dispStream,
+      sourceKind: aecOn ? 'browser_aec' : 'browser_pure',
+      aecOn
+    };
+  }
+  return null;
 }
 
 async function startDirectScreenShare(){
@@ -9175,50 +9596,58 @@ async function startDirectScreenShare(){
     const st=screenStream.getVideoTracks()[0];
     if(!st) throw new Error("no screen track");
     try{ st.contentHint = cfg.fps >= 60 ? 'motion' : 'detail'; }catch(e){}
-    let needRenegotiation = false;
-    let s=findVideoSender(pc);
-    if(s){
-      await s.replaceTrack(st);
-      pcVideoSenders.set(pc, s);
-    }else{
-      const added=pc.addTrack(st, screenStream);
-      pcVideoSenders.set(pc, added);
-      needRenegotiation = true;
-    }
+    let needRenegotiation = await setPeerVideoTrack(pc, st, screenStream);
 
-    const sysAudioTrack = screenStream.getAudioTracks()[0] || null;
+    const sysPicked = await acquirePureSystemAudioForShare(screenStream);
+    const sysAudioTrack = sysPicked ? sysPicked.track : null;
+    const sysOwnerStream = sysPicked ? sysPicked.ownerStream : screenStream;
     if(sysAudioTrack){
-      window.CattyRemote?.attachSystemAudioToMix(sysAudioTrack);
-      const audioNeedsOffer = await attachDedicatedSystemAudioToPeers([pc], sysAudioTrack, screenStream);
+      window.CattyRemote?.attachSystemAudioToMix(sysAudioTrack, {
+        sourceKind: sysPicked.sourceKind,
+        aecOn: sysPicked.aecOn,
+        keepWasapi: sysPicked.sourceKind === 'wasapi'
+      });
+      const audioNeedsOffer = await attachDedicatedSystemAudioToPeers([pc], sysAudioTrack, sysOwnerStream, {
+        sourceKind: sysPicked.sourceKind
+      });
       if(audioNeedsOffer.has(pc)) needRenegotiation = true;
     }
+
+    isScreenSharing=true;
+    const sysMeta = sysAudioTrack
+      ? { sys_audio_stream_id: sysOwnerStream?.id || screenStream.id || '', sys_audio_track_id: sysAudioTrack.id || '' }
+      : { sys_audio_stream_id: '', sys_audio_track_id: '' };
+    sendCallMediaState(true, true, sysMeta);
+
     if(needRenegotiation){
+      if(window.CattyRemote && typeof window.CattyRemote.hasDataChannels === 'function' && !window.CattyRemote.hasDataChannels()){
+        window.CattyRemote.setupPeerChannels(pc);
+      }
       if(pc.signalingState !== 'stable'){
         await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
       }
       const o=await pc.createOffer();
-      const tunedSdp = enhanceOpusMusicSdp(o.sdp);
-      const offerToSend = tunedSdp !== o.sdp ? { type: o.type, sdp: tunedSdp } : { type: o.type, sdp: o.sdp };
+      const offerToSend=_tuneSdpDesc(o);
       await pc.setLocalDescription(offerToSend).catch(()=>pc.setLocalDescription(o));
-      const descToSend = _toPlainSignalObj(pc.localDescription || o);
+      const descToSend = _tuneSdpDesc(_toPlainSignalObj(pc.localDescription || o));
       await sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:'video',compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig");
     }
 
     await ensureAudioSendersHealthy([pc], localStream, isMuted);
-    isScreenSharing=true;
     updateCallUIForType();
     applyScreenSettings();
     $("local-video").srcObject=screenStream;
     $("local-video").style.transform="scaleX(1)";
     $("local-video").style.display="block";
     btn.classList.add("active-blue");
-    sendCallMediaState(true, true);
+    sendCallMediaState(true, true, sysMeta);
     window.CattyRemote?.broadcastShareState();
     window.updateCallFullscreenButtonVisibility();
     if(typeof window.notifyCattyCallFeatureUsed==='function') window.notifyCattyCallFeatureUsed('call_screen_share', 'Демонстрация экрана', '2.2.0', { screen: true }, false);
     st.onended=()=>{if(pc && isScreenSharing) toggleScreenShare()};
   }catch(e){
     console.warn("Отмена/ошибка шаринга:",e);
+    window.CattyRemote?.stopWasapiScreenAudio?.();
     if(screenStream){
       screenStream.getTracks().forEach(t=>{t.onended=null;try{t.stop()}catch(_e){}});
       screenStream=null;
@@ -9250,8 +9679,7 @@ async function toggleScreenShare(){
       try{
         const vt=await getVideoTrack();
         if(!vt)throw new Error("no camera");
-        const s=findVideoSender(pc);
-        if(s)await s.replaceTrack(vt);
+        await setPeerVideoTrack(pc, vt, localVideoStream);
         [...localVideoStream.getVideoTracks()].forEach(t=>{try{t.stop()}catch(e){}localVideoStream.removeTrack(t)});
         localVideoStream.addTrack(vt);
         isCamOff=false;
@@ -9280,7 +9708,7 @@ async function toggleScreenShare(){
     btn.classList.remove("active-blue");
     window.CattyRemote?.onLocalScreenShareStopped();
     window.updateCallFullscreenButtonVisibility();
-    sendCallMediaState(hasVideoNow, false);
+    sendCallMediaState(hasVideoNow, false, { sys_audio_stream_id: '', sys_audio_track_id: '' });
     await ensureAudioSendersHealthy([pc], localStream, isMuted).catch(()=>{});
     updateCallUIForType();
   }
@@ -9301,11 +9729,16 @@ function attachPcHandlers(peerConnection){
   remoteMediaStream=new MediaStream();
   remoteAudioStream=null;
   remoteAudioTrackId=null;
+  remoteAudioTrack=null;
   remoteScreenAudioStream=null;
   remoteScreenAudioTrackId=null;
+  remoteSysAudioStreamId=null;
+  remoteSysAudioTrackId=null;
+  remoteScreenOrigStreamId=null;
   remoteVideoActive=true;
   let iceRestartAttempts=0;
   let failedCheckTimer=null;
+  let rvRetryTimer=null;
   const rv=$("remote-video");
   rv.srcObject=null;
   rv.muted=true;
@@ -9324,6 +9757,7 @@ function attachPcHandlers(peerConnection){
   }
 
   const refreshRemoteVideoDisplay=()=>{
+    if(rvRetryTimer){ clearTimeout(rvRetryTimer); rvRetryTimer=null; }
     const allTracks=remoteMediaStream ? remoteMediaStream.getVideoTracks().filter(t=>t.readyState==='live') : [];
     const hasDecodedFrame = rv.readyState >= 2 && rv.videoWidth > 0;
     const liveTracks=allTracks.filter(t=>!t.muted || hasDecodedFrame);
@@ -9341,6 +9775,9 @@ function attachPcHandlers(peerConnection){
         rv.style.opacity="0";
         rv.style.pointerEvents="none";
         $("call-avatar").style.display="block";
+        if(remoteVideoActive){
+          rvRetryTimer=setTimeout(()=>{ rvRetryTimer=null; refreshRemoteVideoDisplay(); }, 350);
+        }
       }
       rv.play().catch(()=>{});
     }else{
@@ -9352,6 +9789,8 @@ function attachPcHandlers(peerConnection){
     }
     window.CattyRemote?.updateHuds();
   };
+  rv.onloadedmetadata=refreshRemoteVideoDisplay;
+  rv.oncanplay=refreshRemoteVideoDisplay;
   rv.onloadeddata=refreshRemoteVideoDisplay;
   rv.onplaying=refreshRemoteVideoDisplay;
   rv.onresize=refreshRemoteVideoDisplay;
@@ -9361,60 +9800,104 @@ function attachPcHandlers(peerConnection){
     window.CattyRemote?.attachDataChannel(ev.channel);
   };
 
+  let micAudioTransceiver = null;
+
+  const bindAsMicAudio = async (track, tr) => {
+    if(tr) micAudioTransceiver = tr;
+    if(remoteScreenAudioTrackId === track.id){
+      remoteScreenAudioTrackId = null;
+      remoteScreenAudioStream = null;
+      const sEl = $("remote-screen-audio-player");
+      if(sEl){ try{sEl.pause()}catch(e){} sEl.srcObject = null; }
+    }
+    remoteAudioTrackId=track.id;
+    remoteAudioTrack=track;
+    remoteAudioStream=new MediaStream([track]);
+    const aEl=$("remote-audio-player");
+    if(aEl){
+      aEl.srcObject=remoteAudioStream;
+      if(selectedSpeakerId && typeof aEl.setSinkId==="function"){
+        await aEl.setSinkId(selectedSpeakerId).catch(()=>{});
+      }
+      aEl.play().catch(()=>{});
+    }
+    track.onunmute=()=>{
+      if(aEl && aEl.paused) aEl.play().catch(()=>{});
+      applyRemoteAudioVolume();
+    };
+    track.onended=()=>{
+      if(remoteAudioTrackId === track.id){
+        remoteAudioTrackId = null;
+        remoteAudioTrack = null;
+      }
+    };
+    await applyRemoteAudioVolume();
+  };
+
+  const bindAsScreenAudio = async (track) => {
+    if(track.id === remoteAudioTrackId) return;
+    if(remoteScreenAudioTrackId === track.id) return;
+    remoteScreenAudioTrackId = track.id;
+    remoteScreenAudioStream = new MediaStream([track]);
+    const sEl = $("remote-screen-audio-player");
+    if(sEl){
+      sEl.srcObject = remoteScreenAudioStream;
+      if(selectedSpeakerId && typeof sEl.setSinkId === "function"){
+        await sEl.setSinkId(selectedSpeakerId).catch(()=>{});
+      }
+      const mult = Math.max(0, Math.min(1, (parseInt($("output-volume")?.value||'100',10)||100)/100));
+      sEl.volume = mult;
+      sEl.play().catch(()=>{});
+    }
+    track.onunmute=()=>{
+      if(sEl && sEl.paused) sEl.play().catch(()=>{});
+      applyRemoteAudioVolume();
+    };
+    track.onended=()=>{
+      if(remoteScreenAudioTrackId === track.id){
+        remoteScreenAudioTrackId = null;
+        remoteScreenAudioStream = null;
+        if(sEl){ try{sEl.pause()}catch(e){} sEl.srcObject = null; }
+      }
+    };
+    await applyRemoteAudioVolume();
+  };
+
   peerConnection.ontrack=async ev=>{
     const track=ev.track;
     if(!track) return;
 
     if(track.kind==='audio'){
-      const hasStreamVideo = Boolean(ev.streams && ev.streams[0] && ev.streams[0].getVideoTracks().length > 0);
-      const isScreenAudio = hasStreamVideo || (Boolean(remoteAudioTrackId) && remoteAudioTrackId !== track.id);
+      const stream0 = ev.streams && ev.streams[0];
+      const stream0Id = stream0 ? stream0.id : '';
+      const hasStreamVideo = Boolean(stream0 && stream0.getVideoTracks().length > 0);
+      const matchesSysSignal = Boolean(
+        (remoteSysAudioStreamId && stream0Id === remoteSysAudioStreamId) ||
+        (remoteSysAudioTrackId && track.id === remoteSysAudioTrackId) ||
+        (remoteScreenOrigStreamId && stream0Id === remoteScreenOrigStreamId)
+      );
+      const existingMicLive = Boolean(
+        remoteAudioTrack &&
+        remoteAudioTrack.id !== track.id &&
+        remoteAudioTrack.readyState === 'live'
+      );
+      const isSecondAudioTransceiver = Boolean(
+        micAudioTransceiver && ev.transceiver && ev.transceiver !== micAudioTransceiver && existingMicLive
+      );
+      const isScreenAudio = hasStreamVideo || matchesSysSignal || isSecondAudioTransceiver || (existingMicLive && Boolean(window.CattyRemote?.state?.peerSharingScreen));
+
       if(isScreenAudio){
-        if(remoteScreenAudioTrackId !== track.id){
-          remoteScreenAudioTrackId = track.id;
-          remoteScreenAudioStream = new MediaStream([track]);
-          const sEl = $("remote-screen-audio-player");
-          if(sEl){
-            sEl.srcObject = remoteScreenAudioStream;
-            if(selectedSpeakerId && typeof sEl.setSinkId === "function"){
-              await sEl.setSinkId(selectedSpeakerId).catch(()=>{});
-            }
-            const mult = Math.max(0, Math.min(1, (parseInt($("output-volume")?.value||'100',10)||100)/100));
-            sEl.volume = mult;
-            sEl.play().catch(()=>{});
-          }
-          track.onunmute=()=>{
-            if(sEl && sEl.paused) sEl.play().catch(()=>{});
-            applyRemoteAudioVolume();
-          };
-          track.onended=()=>{
-            if(remoteScreenAudioTrackId === track.id){
-              remoteScreenAudioTrackId = null;
-              remoteScreenAudioStream = null;
-              if(sEl){ try{sEl.pause()}catch(e){} sEl.srcObject = null; }
-            }
-          };
-          await applyRemoteAudioVolume();
-        }
-      }else if(remoteAudioTrackId!==track.id){
-        remoteAudioTrackId=track.id;
-        remoteAudioStream=new MediaStream([track]);
-        const aEl=$("remote-audio-player");
-        if(aEl){
-          aEl.srcObject=remoteAudioStream;
-          if(selectedSpeakerId && typeof aEl.setSinkId==="function"){
-            await aEl.setSinkId(selectedSpeakerId).catch(()=>{});
-          }
-          aEl.play().catch(()=>{});
-        }
-        track.onunmute=()=>{
-          if(aEl && aEl.paused) aEl.play().catch(()=>{});
-          applyRemoteAudioVolume();
-        };
-        await applyRemoteAudioVolume();
+        await bindAsScreenAudio(track);
+      }else if(remoteAudioTrackId !== track.id){
+        await bindAsMicAudio(track, ev.transceiver || null);
       }
     }
 
     if(track.kind==='video'){
+      const vStream0 = ev.streams && ev.streams[0];
+      if(vStream0 && vStream0.id && window.CattyRemote?.state?.peerSharingScreen){
+        remoteScreenOrigStreamId = vStream0.id;
+      }
       remoteMediaStream.getVideoTracks().forEach(old=>{
         if(old.id!==track.id) remoteMediaStream.removeTrack(old);
       });
@@ -9450,6 +9933,10 @@ function attachPcHandlers(peerConnection){
       clearTimeout(callTimeoutHandle);callTimeoutHandle=null;startCallTimer();
       auditActiveCallCompat(currentCallWith, false);
       startActiveCallCompatProbe(currentCallWith, false);
+      if(isScreenSharing){
+        sendCallMediaState(true, true, getLocalSysAudioMeta());
+        window.CattyRemote?.broadcastShareState();
+      }
     }
     else if(s==='failed'){
       if(failedCheckTimer) clearTimeout(failedCheckTimer);
@@ -9627,6 +10114,7 @@ async function _startCallLocal(peerName, type){
   }
   localStream=media.audioStream;
   localVideoStream=media.videoStream;
+  syncCallAudioDuckingState(true);
   $("call-timer").textContent="Звоним...";
   $("call-avatar").src=userAvatars[currentCallWith]?mediaUrl(userAvatars[currentCallWith]):DEF_AV;
   pc=new RTCPeerConnection(ICE);
@@ -9656,8 +10144,10 @@ async function _startCallLocal(peerName, type){
   }
 
   const offer=await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:type,compat:getMyCompatSummary()}, "e2ee_sdp", offer, "sig").catch(e=>{
+  const offerToSend=_tuneSdpDesc(offer);
+  await pc.setLocalDescription(offerToSend).catch(()=>pc.setLocalDescription(offer));
+  const descToSend=_tuneSdpDesc(_toPlainSignalObj(pc.localDescription || offer));
+  sendEncryptedSignalPacket(currentCallWith, {type:"call_offer",to:currentCallWith,call_type:type,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig").catch(e=>{
     const msg = (e && e.message) || "Не удалось зашифровать сигнал звонка";
     if(IS_CALL_WINDOW) _postCallAlertAndClose("Ошибка шифрования", msg);
     else{ showCustomAlert("Ошибка шифрования", msg); endCall(true); }
@@ -9674,7 +10164,7 @@ function showIncomingCall(d){
   $("incoming-type-text").textContent=pendingCallType==='video'?"Входящий видеозвонок...":"Входящий аудиозвонок...";
   $("incoming-call-modal").style.display="flex";
   if(!(userPrefs && userPrefs.globalDnd)){
-    if(typeof showFloatingCallPopup==='function') showFloatingCallPopup(getDisplayName(d.from), pendingCallType);
+    if(typeof showFloatingCallPopup==='function') showFloatingCallPopup(getDisplayName(d.from), pendingCallType, { peerUsername: d.from });
     startRingtone();
   }
 }
@@ -9746,6 +10236,7 @@ async function _acceptCallLocal(callPeer, offerObj, callType, queuedIce=[]){
   }
   localStream=media.audioStream;
   localVideoStream=media.videoStream;
+  syncCallAudioDuckingState(true);
   $("call-timer").textContent="Соединение...";
   $("call-avatar").onerror=()=>{$("call-avatar").src=DEF_AV};
   $("call-avatar").src=userAvatars[currentCallWith]?mediaUrl(userAvatars[currentCallWith]):DEF_AV;
@@ -9777,12 +10268,14 @@ async function _acceptCallLocal(callPeer, offerObj, callType, queuedIce=[]){
   try {
     await pc.setRemoteDescription(pendingOffer);
     const answer=await pc.createAnswer();
-    await pc.setLocalDescription(answer);
+    const ansToSend=_tuneSdpDesc(answer);
+    await pc.setLocalDescription(ansToSend).catch(()=>pc.setLocalDescription(answer));
 
     for (const c of pendingIce) await pc.addIceCandidate(c).catch(()=>{});
     pendingIce = [];
 
-    await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", answer, "sig");
+    const descToSend=_tuneSdpDesc(_toPlainSignalObj(pc.localDescription || answer));
+    await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig");
     showCallUI();
   } catch(e) {
     rejectCall(true);
@@ -9792,6 +10285,7 @@ async function _acceptCallLocal(callPeer, offerObj, callType, queuedIce=[]){
 }
 
 function rejectCall(silent=false){
+  syncCallAudioDuckingState(false, true);
   stopRingtone();
   if(typeof hideFloatingCallPopup==='function') hideFloatingCallPopup(true);
   $("incoming-call-modal").style.display="none";
@@ -9889,13 +10383,8 @@ async function toggleCam(){
       if(!vt)return;
       [...localVideoStream.getVideoTracks()].forEach(t=>{try{t.stop()}catch(e){}localVideoStream.removeTrack(t)});
       localVideoStream.addTrack(vt);
-      const sender=findVideoSender(pc);
-      if(sender){
-        await sender.replaceTrack(vt);
-        pcVideoSenders.set(pc, sender);
-      }else{
-        const added=pc.addTrack(vt, localVideoStream);
-        pcVideoSenders.set(pc, added);
+      const needOffer = await setPeerVideoTrack(pc, vt, localVideoStream);
+      if(needOffer){
         if(pc.signalingState!=='stable'){
           await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
         }
@@ -9908,7 +10397,7 @@ async function toggleCam(){
       if(!isScreenSharing){
         $("local-video").srcObject=localVideoStream;
         $("local-video").style.transform="scaleX(-1)";
-        sendCallMediaState(true, false);
+        sendCallMediaState(true, false, { sys_audio_stream_id: '', sys_audio_track_id: '' });
       }
       await ensureAudioSendersHealthy([pc], localStream, isMuted).catch(()=>{});
       updateCallUIForType();
@@ -10007,7 +10496,10 @@ function _closeOrHideCallWindowAfterHangup(){
   if(!IS_CALL_WINDOW) return;
   if(_callBc) _callBc.postMessage({ type: 'call_win_ended' });
   if(typeof _isHostLocalClient === 'function' && _isHostLocalClient()){
-    fetch('/host/call_window/hide', { method: 'POST' }).catch(()=>{});
+    const hdr = (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token)
+      ? { 'X-Catty-Agent-Token': window.CATTY_LOCAL_AGENT.token }
+      : {};
+    fetch('/host/call_window/hide', { method: 'POST', headers: hdr }).catch(()=>{});
   }else if(!window._cattyForceClosing){
     setTimeout(()=>{ try{ window.close(); }catch(e){} }, 140);
   }
@@ -10023,6 +10515,7 @@ function _postCallAlertAndClose(title, text){
 }
 
 function endCall(sendSignal=true){
+  syncCallAudioDuckingState(false, true);
   stopRingtone();
   if(typeof hideFloatingCallPopup==='function') hideFloatingCallPopup(true);
   stopCallAudioWatchdog();
@@ -10057,7 +10550,7 @@ function endCall(sendSignal=true){
   if(localStream){localStream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});localStream=null}
   cleanupLocalAudioPipeline();
   if(remoteAudioCtx){try{remoteAudioCtx.close()}catch(e){}remoteAudioCtx=null;remoteGainNode=null;remoteAudioAttachedStream=null;}
-  remoteAudioStream=null;remoteMediaStream=null;remoteAudioTrackId=null;remoteScreenAudioStream=null;remoteScreenAudioTrackId=null;remoteVideoActive=true;refreshRemoteVideoDisplayFn=null;
+  remoteAudioStream=null;remoteMediaStream=null;remoteAudioTrackId=null;remoteAudioTrack=null;remoteScreenAudioStream=null;remoteScreenAudioTrackId=null;remoteSysAudioStreamId=null;remoteSysAudioTrackId=null;remoteScreenOrigStreamId=null;remoteVideoActive=true;refreshRemoteVideoDisplayFn=null;
   const audioEl=$("remote-audio-player");
   if(audioEl){try{audioEl.pause()}catch(e){} audioEl.srcObject=null; audioEl.muted=false;}
   const scrAudioEl=$("remote-screen-audio-player");
@@ -10100,11 +10593,22 @@ function showGroupIncomingCall(d){
   $("gi-call-title").textContent=`👥 ${d.group_name||"Групповой звонок"}`;
   $("gi-call-desc").textContent=`${getDisplayName(d.from)} начал(а) ${d.call_type==='video'?'видеозвонок':'аудиозвонок'}. Присоединиться?`;
   $("group-incoming-modal").style.display="flex";
-  if(!(userPrefs && userPrefs.globalDnd)) startRingtone();
+  if(!(userPrefs && userPrefs.globalDnd)){
+    if(typeof showFloatingCallPopup==='function'){
+      showFloatingCallPopup(getDisplayName(d.from), d.call_type||'video', {
+        kind: 'group_call',
+        groupId: d.group_id,
+        groupName: d.group_name || 'Групповой звонок',
+        peerUsername: d.from
+      });
+    }
+    startRingtone();
+  }
 }
 
 function dismissGroupIncomingCall(){
   stopRingtone();
+  if(typeof hideFloatingCallPopup==='function') hideFloatingCallPopup(true);
   $("group-incoming-modal").style.display="none";
   pendingGroupCallInvite=null;
 }
@@ -10237,6 +10741,7 @@ async function attachGroupPeerAudio(peer, audioTrack){
   const tile=ensureGroupPeerTile(peer);
   const audioOnly=new MediaStream([audioTrack]);
   groupRemoteAudioStreams.set(peer, audioOnly);
+  groupPeerAudioTracks.set(peer, audioTrack);
   const audioEl=tile?tile.querySelector('.gc-tile-audio'):null;
   if(audioEl){
     audioEl.srcObject=audioOnly;
@@ -10248,6 +10753,11 @@ async function attachGroupPeerAudio(peer, audioTrack){
   audioTrack.onunmute=()=>{
     if(audioEl && audioEl.paused) audioEl.play().catch(()=>{});
     applyGroupPeerVolumes(peer);
+  };
+  audioTrack.onended=()=>{
+    if(groupPeerAudioTracks.get(peer)===audioTrack){
+      groupPeerAudioTracks.delete(peer);
+    }
   };
 
   if(!groupRemoteAudioCtx || groupRemoteAudioCtx.state==='closed'){
@@ -10340,6 +10850,10 @@ function removeGroupPeer(username){
   groupRemoteStreams.delete(username);
   groupRemoteAudioStreams.delete(username);
   groupRemoteScreenAudioStreams.delete(username);
+  groupPeerScreenActive.delete(username);
+  groupPeerSysAudioMeta.delete(username);
+  groupPeerAudioTracks.delete(username);
+  groupPeerScreenVideoStreamIds.delete(username);
   groupPendingIce.delete(username);
   groupPeerVideoActive.delete(username);
   groupPeerRefreshFns.delete(username);
@@ -10363,10 +10877,16 @@ async function connectToGroupPeer(peer, createOfferNow){
   groupPeerVideoActive.set(peer, true);
   ensureGroupPeerTile(peer, "Соединение...");
 
+  let gcMicTransceiver = null;
   if(gcLocalStream){
     gcLocalStream.getAudioTracks().forEach(t=>{
       const snd=gpc.addTrack(t, gcLocalStream);
       pcMicSenders.set(gpc, snd);
+      if(!gcMicTransceiver){
+        try{
+          gcMicTransceiver = gpc.getTransceivers().find(tr => tr.sender === snd) || null;
+        }catch(_e){}
+      }
     });
   }
   if(gcIsScreenSharing && gcScreenStream){
@@ -10376,7 +10896,10 @@ async function connectToGroupPeer(peer, createOfferNow){
     });
     const sysTrack = window.CattyRemote?.state?.sysAudioTrack;
     if(sysTrack){
-      await attachDedicatedSystemAudioToPeers([gpc], sysTrack, gcScreenStream);
+      const sysOwner = window.CattyRemote?.state?.wasapiSession?.stream || gcScreenStream;
+      await attachDedicatedSystemAudioToPeers([gpc], sysTrack, sysOwner, {
+        sourceKind: window.CattyRemote?.state?.sysAudioSourceKind || 'browser_pure'
+      });
     }
   }else if(gcLocalVideoStream && !gcIsCamOff){
     gcLocalVideoStream.getVideoTracks().forEach(t=>{
@@ -10428,6 +10951,8 @@ async function connectToGroupPeer(peer, createOfferNow){
         av.style.display="block";
       }
     };
+    vid.onloadedmetadata=refreshTileVideo;
+    vid.oncanplay=refreshTileVideo;
     vid.onloadeddata=refreshTileVideo;
     vid.onplaying=refreshTileVideo;
     vid.onresize=refreshTileVideo;
@@ -10435,9 +10960,32 @@ async function connectToGroupPeer(peer, createOfferNow){
 
     if(ev.track && ev.track.kind==='audio'){
       const existingNode = groupPeerAudioNodes.get(peer);
-      const hasStreamVideo = Boolean(ev.streams && ev.streams[0] && ev.streams[0].getVideoTracks().length > 0);
-      const isScreenAudio = hasStreamVideo || (Boolean(existingNode) && existingNode.trackId !== ev.track.id);
+      const existingMicTrack = groupPeerAudioTracks.get(peer);
+      const stream0 = ev.streams && ev.streams[0];
+      const stream0Id = stream0 ? stream0.id : '';
+      const hasStreamVideo = Boolean(stream0 && stream0.getVideoTracks().length > 0);
+      const meta = groupPeerSysAudioMeta.get(peer);
+      const scrVidStreamId = groupPeerScreenVideoStreamIds.get(peer);
+      const matchesMeta = Boolean(
+        (meta && meta.streamId && stream0Id === meta.streamId) ||
+        (meta && meta.trackId && ev.track.id === meta.trackId) ||
+        (scrVidStreamId && stream0Id === scrVidStreamId)
+      );
+      const existingMicLive = Boolean(
+        existingNode &&
+        existingNode.trackId !== ev.track.id &&
+        existingMicTrack &&
+        existingMicTrack.readyState === 'live'
+      );
+      const isSecondAudioTransceiver = Boolean(
+        gcMicTransceiver &&
+        ev.transceiver &&
+        ev.transceiver !== gcMicTransceiver &&
+        existingMicLive
+      );
+      const isScreenAudio = hasStreamVideo || matchesMeta || isSecondAudioTransceiver || (existingMicLive && groupPeerScreenActive.get(peer) === true);
       if(isScreenAudio){
+        if(existingMicTrack && existingMicTrack.id === ev.track.id) return;
         const scrAudioOnly = new MediaStream([ev.track]);
         groupRemoteScreenAudioStreams.set(peer, scrAudioOnly);
         const scrEl = tile?tile.querySelector('.gc-tile-screen-audio'):null;
@@ -10465,6 +11013,10 @@ async function connectToGroupPeer(peer, createOfferNow){
     }
 
     if(ev.track && ev.track.kind==='video'){
+      const vStream0 = ev.streams && ev.streams[0];
+      if(vStream0 && vStream0.id && groupPeerScreenActive.get(peer) === true){
+        groupPeerScreenVideoStreamIds.set(peer, vStream0.id);
+      }
       stream.getVideoTracks().forEach(old=>{
         if(old.id!==ev.track.id) stream.removeTrack(old);
       });
@@ -10492,6 +11044,7 @@ async function connectToGroupPeer(peer, createOfferNow){
       if(st) st.textContent="🔒 Подключён";
       auditActiveCallCompat(peer, true);
       startActiveCallCompatProbe(peer, true, groupCallId);
+      if(gcIsScreenSharing) sendGroupCallMediaState(true, true, getLocalSysAudioMeta());
     }
     else if(gpc.connectionState==='failed'){
       if(st) st.textContent="Переподключение...";
@@ -10501,9 +11054,10 @@ async function connectToGroupPeer(peer, createOfferNow){
 
   if(createOfferNow){
     const offer=await gpc.createOffer();
-    await gpc.setLocalDescription(offer);
+    const offerToSend=_tuneSdpDesc(offer);
+    await gpc.setLocalDescription(offerToSend).catch(()=>gpc.setLocalDescription(offer));
     if(ws && ws.readyState===1 && groupCallId!==null){
-      sendEncryptedSignalPacket(peer, {type:"group_call_offer", group_id:groupCallId, to:peer, call_type:groupCallType, compat:getMyCompatSummary()}, "e2ee_sdp", offer, `gsig:${groupCallId}`).catch(()=>{});
+      sendEncryptedSignalPacket(peer, {type:"group_call_offer", group_id:groupCallId, to:peer, call_type:groupCallType, compat:getMyCompatSummary()}, "e2ee_sdp", _tuneSdpDesc(_toPlainSignalObj(gpc.localDescription || offer)), `gsig:${groupCallId}`).catch(()=>{});
     }
     setTimeout(()=>{
       changeAudioQuality();
@@ -10522,13 +11076,15 @@ async function handleGroupCallOffer(d){
     await gpc.setLocalDescription({type:'rollback'}).catch(()=>{});
   }
   await gpc.setRemoteDescription(d.sdp);
+  ensureOutgoingTransceiverDirections(gpc, hasLocalOutgoingVideo(), Boolean(window.CattyRemote?.state?.sysAudioTrack));
   const q=groupPendingIce.get(d.from)||[];
   for(const c of q) await gpc.addIceCandidate(c).catch(()=>{});
   groupPendingIce.set(d.from,[]);
   const answer=await gpc.createAnswer();
-  await gpc.setLocalDescription(answer);
+  const ansToSend=_tuneSdpDesc(answer);
+  await gpc.setLocalDescription(ansToSend).catch(()=>gpc.setLocalDescription(answer));
   if(ws && ws.readyState===1 && groupCallId!==null){
-    await sendEncryptedSignalPacket(d.from, {type:"group_call_answer", group_id:groupCallId, to:d.from, compat:getMyCompatSummary()}, "e2ee_sdp", answer, `gsig:${groupCallId}`);
+    await sendEncryptedSignalPacket(d.from, {type:"group_call_answer", group_id:groupCallId, to:d.from, compat:getMyCompatSummary()}, "e2ee_sdp", _tuneSdpDesc(_toPlainSignalObj(gpc.localDescription || answer)), `gsig:${groupCallId}`);
   }
   setTimeout(()=>{
     changeAudioQuality();
@@ -10592,6 +11148,7 @@ async function _joinGroupCallLocal(gid, type='video'){
   }
   gcLocalStream=media.audioStream;
   gcLocalVideoStream=media.videoStream;
+  syncCallAudioDuckingState(true);
   const hasVid=Boolean(gcLocalVideoStream && gcLocalVideoStream.getVideoTracks().length>0);
   gcIsCamOff=(type!=='video' || !hasVid);
 
@@ -10647,18 +11204,17 @@ function toggleGroupMute(){
 
 async function replaceGroupVideoTrackForAll(newTrack, ownerStream){
   for(const [peer, gpc] of groupPcs.entries()){
-    const sender=findVideoSender(gpc);
-    if(sender){
-      await sender.replaceTrack(newTrack).catch(()=>{});
-      pcVideoSenders.set(gpc, sender);
-    }else if(newTrack){
-      const attachStream=ownerStream || gcLocalVideoStream || gcScreenStream || new MediaStream([newTrack]);
-      const added=gpc.addTrack(newTrack, attachStream);
-      pcVideoSenders.set(gpc, added);
+    const attachStream=ownerStream || gcLocalVideoStream || gcScreenStream || (newTrack ? new MediaStream([newTrack]) : null);
+    const needOffer = await setPeerVideoTrack(gpc, newTrack, attachStream);
+    if(needOffer && newTrack){
+      if(gpc.signalingState!=='stable'){
+        await gpc.setLocalDescription({type:'rollback'}).catch(()=>{});
+      }
       const offer=await gpc.createOffer();
-      await gpc.setLocalDescription(offer);
+      const offerToSend=_tuneSdpDesc(offer);
+      await gpc.setLocalDescription(offerToSend).catch(()=>gpc.setLocalDescription(offer));
       if(ws && ws.readyState===1 && groupCallId!==null){
-        sendEncryptedSignalPacket(peer, {type:"group_call_offer", group_id:groupCallId, to:peer, call_type:'video'}, "e2ee_sdp", offer, `gsig:${groupCallId}`).catch(()=>{});
+        sendEncryptedSignalPacket(peer, {type:"group_call_offer", group_id:groupCallId, to:peer, call_type:'video', compat:getMyCompatSummary()}, "e2ee_sdp", _tuneSdpDesc(_toPlainSignalObj(gpc.localDescription || offer)), `gsig:${groupCallId}`).catch(()=>{});
       }
     }
   }
@@ -10714,22 +11270,30 @@ async function startDirectGroupScreenShare(){
     try{ st.contentHint = cfg.fps >= 60 ? 'motion' : 'detail'; }catch(e){}
     const peersNeedOffer = new Set();
     for(const [peer, gpc] of groupPcs.entries()){
-      const sender=findVideoSender(gpc);
-      if(sender){
-        await sender.replaceTrack(st).catch(()=>{});
-        pcVideoSenders.set(gpc, sender);
-      }else{
-        const added=gpc.addTrack(st, gcScreenStream);
-        pcVideoSenders.set(gpc, added);
+      if(await setPeerVideoTrack(gpc, st, gcScreenStream)){
         peersNeedOffer.add(gpc);
       }
     }
-    const sysAudioTrack = gcScreenStream.getAudioTracks()[0] || null;
+    const sysPicked = await acquirePureSystemAudioForShare(gcScreenStream);
+    const sysAudioTrack = sysPicked ? sysPicked.track : null;
+    const sysOwnerStream = sysPicked ? sysPicked.ownerStream : gcScreenStream;
     if(sysAudioTrack){
-      window.CattyRemote?.attachSystemAudioToMix(sysAudioTrack);
-      const audioNeedsOffer = await attachDedicatedSystemAudioToPeers(Array.from(groupPcs.values()), sysAudioTrack, gcScreenStream);
+      window.CattyRemote?.attachSystemAudioToMix(sysAudioTrack, {
+        sourceKind: sysPicked.sourceKind,
+        aecOn: sysPicked.aecOn,
+        keepWasapi: sysPicked.sourceKind === 'wasapi'
+      });
+      const audioNeedsOffer = await attachDedicatedSystemAudioToPeers(Array.from(groupPcs.values()), sysAudioTrack, sysOwnerStream, {
+        sourceKind: sysPicked.sourceKind
+      });
       for(const p of audioNeedsOffer) peersNeedOffer.add(p);
     }
+    gcIsScreenSharing=true;
+    const sysMeta = sysAudioTrack
+      ? { sys_audio_stream_id: sysOwnerStream?.id || gcScreenStream.id || '', sys_audio_track_id: sysAudioTrack.id || '' }
+      : { sys_audio_stream_id: '', sys_audio_track_id: '' };
+    sendGroupCallMediaState(true, true, sysMeta);
+
     const offerSends = [];
     for(const [peer, gpc] of groupPcs.entries()){
       if(peersNeedOffer.has(gpc)){
@@ -10737,26 +11301,25 @@ async function startDirectGroupScreenShare(){
           await gpc.setLocalDescription({type:'rollback'}).catch(()=>{});
         }
         const offer=await gpc.createOffer();
-        const tunedSdp=enhanceOpusMusicSdp(offer.sdp);
-        const offerToSend=tunedSdp!==offer.sdp ? { type: offer.type, sdp: tunedSdp } : { type: offer.type, sdp: offer.sdp };
+        const offerToSend=_tuneSdpDesc(offer);
         await gpc.setLocalDescription(offerToSend).catch(()=>gpc.setLocalDescription(offer));
         if(ws && ws.readyState===1 && groupCallId!==null){
-          const descToSend = _toPlainSignalObj(gpc.localDescription || offer);
+          const descToSend = _tuneSdpDesc(_toPlainSignalObj(gpc.localDescription || offer));
           offerSends.push(sendEncryptedSignalPacket(peer, {type:"group_call_offer", group_id:groupCallId, to:peer, call_type:'video', compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, `gsig:${groupCallId}`).catch(()=>{}));
         }
       }
     }
     if(offerSends.length) await Promise.all(offerSends);
     await ensureAudioSendersHealthy(Array.from(groupPcs.values()), gcLocalStream, gcIsMuted);
-    gcIsScreenSharing=true;
     applyScreenSettings();
     if(tile) tile.classList.add("screen-tile");
     if(lv){lv.srcObject=gcScreenStream;lv.style.display="block";lv.style.transform="scaleX(1)";}
     if(lav) lav.style.display="none";
-    sendGroupCallMediaState(true, true);
+    sendGroupCallMediaState(true, true, sysMeta);
     if(typeof window.notifyCattyCallFeatureUsed==='function') window.notifyCattyCallFeatureUsed('call_screen_share', 'Демонстрация экрана', '2.2.0', { screen: true }, true);
     st.onended=()=>{if(groupCallId!==null && gcIsScreenSharing) toggleGroupScreenShare()};
   }catch(e){
+    window.CattyRemote?.stopWasapiScreenAudio?.();
     if(gcScreenStream){
       gcScreenStream.getTracks().forEach(t=>{t.onended=null;try{t.stop()}catch(_e){}});
       gcScreenStream=null;
@@ -10813,7 +11376,7 @@ async function toggleGroupScreenShare(){
       if(lav) lav.style.display="block";
     }
     gcWasCamActiveBeforeScreen=false;
-    sendGroupCallMediaState(hasVideoNow, false);
+    sendGroupCallMediaState(hasVideoNow, false, { sys_audio_stream_id: '', sys_audio_track_id: '' });
     await ensureAudioSendersHealthy(Array.from(groupPcs.values()), gcLocalStream, gcIsMuted).catch(()=>{});
     updateGroupCallControlsUI();
   }
@@ -10852,6 +11415,9 @@ function addGroupCallChatMsg(m){
 }
 
 function leaveGroupCall(sendSignal=true){
+  syncCallAudioDuckingState(false, true);
+  stopRingtone();
+  if(typeof hideFloatingCallPopup==='function') hideFloatingCallPopup(true);
   const gid=groupCallId;
   groupCallId=null;
   stopCallAudioWatchdog();
@@ -10938,6 +11504,20 @@ function _applyCallInitState(st){
       if(ac.videoQuality && $('video-quality-select')) $('video-quality-select').value = ac.videoQuality;
       if(ac.screenQuality && $('screen-quality-select')) $('screen-quality-select').value = ac.screenQuality;
       if(ac.audioQuality && $('audio-quality-select')) $('audio-quality-select').value = ac.audioQuality;
+      if(ac.screenAudioMode && $('screen-audio-mode-select')){
+        $('screen-audio-mode-select').value = ac.screenAudioMode;
+      }else if(ac.screenAudioAec !== undefined && $('screen-audio-mode-select')){
+        $('screen-audio-mode-select').value = (ac.screenAudioAec === false || ac.screenAudioAec === '0') ? 'wasapi_pure' : 'browser_aec';
+      }
+      if(ac.callDuckingEnabled !== undefined && $('call-ducking-toggle')){
+        $('call-ducking-toggle').checked = Boolean(ac.callDuckingEnabled && ac.callDuckingEnabled !== '0');
+      }
+      if(ac.callDuckingLevel !== undefined){
+        const pct = Math.max(0, Math.min(100, parseInt(ac.callDuckingLevel, 10) || 50));
+        if($('call-ducking-level')) $('call-ducking-level').value = String(pct);
+        if($('call-ducking-val')) $('call-ducking-val').textContent = String(pct);
+      }
+      updateCallDuckingSliderVisibility();
       if(ac.speakerId !== undefined) selectedSpeakerId = ac.speakerId || null;
       if(ac.micId !== undefined) currentMicId = ac.micId || null;
       if(ac.camId !== undefined) currentCamId = ac.camId || null;
@@ -10976,9 +11556,16 @@ async function _handleForwardedCallWsEvent(d){
           }
           if(pc.signalingState!=='stable') await pc.setLocalDescription({type:'rollback'}).catch(()=>{});
           await pc.setRemoteDescription(d.sdp);
+          ensureOutgoingTransceiverDirections(pc, hasLocalOutgoingVideo(), Boolean(window.CattyRemote?.state?.sysAudioTrack));
           const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", _toPlainSignalObj(pc.localDescription || answer), "sig");
+          const ansToSend = _tuneSdpDesc(answer);
+          await pc.setLocalDescription(ansToSend).catch(()=>pc.setLocalDescription(answer));
+          const descToSend = _tuneSdpDesc(_toPlainSignalObj(pc.localDescription || answer));
+          await sendEncryptedSignalPacket(currentCallWith, {type:"call_answer",to:currentCallWith,compat:getMyCompatSummary()}, "e2ee_sdp", descToSend, "sig");
+          if(isScreenSharing){
+            sendCallMediaState(true, true, getLocalSysAudioMeta());
+            window.CattyRemote?.broadcastShareState();
+          }
           updateCallUIForType();
         }catch(e){}
       }
@@ -10996,6 +11583,11 @@ async function _handleForwardedCallWsEvent(d){
           pendingIce = [];
           callAnswered = true;
           auditActiveCallCompat(d.from, false);
+          if(isScreenSharing){
+            sendCallMediaState(true, true, getLocalSysAudioMeta());
+            window.CattyRemote?.broadcastShareState();
+          }
+          if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
         }catch(e){}
       }
       break;
@@ -11010,8 +11602,15 @@ async function _handleForwardedCallWsEvent(d){
     case "call_media_state":
       if(pc && currentCallWith===d.from){
         remoteVideoActive=Boolean(d.video);
-        if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
+        if(d.sys_audio_stream_id!==undefined) remoteSysAudioStreamId = d.sys_audio_stream_id || null;
+        if(d.sys_audio_track_id!==undefined) remoteSysAudioTrackId = d.sys_audio_track_id || null;
+        if(!d.screen){
+          remoteSysAudioStreamId = null;
+          remoteSysAudioTrackId = null;
+          remoteScreenOrigStreamId = null;
+        }
         window.CattyRemote?.onRemoteScreenState(Boolean(d.screen));
+        if(typeof refreshRemoteVideoDisplayFn==='function') refreshRemoteVideoDisplayFn();
       }
       break;
     case "call_remote_signal":
@@ -11143,6 +11742,16 @@ async function _handleForwardedCallWsEvent(d){
     case "group_call_media_state":
       if(groupCallId===d.group_id && d.from && d.from!==me){
         groupPeerVideoActive.set(d.from, Boolean(d.video));
+        groupPeerScreenActive.set(d.from, Boolean(d.screen));
+        if(d.screen){
+          groupPeerSysAudioMeta.set(d.from, {
+            streamId: d.sys_audio_stream_id || null,
+            trackId: d.sys_audio_track_id || null
+          });
+        }else{
+          groupPeerSysAudioMeta.delete(d.from);
+          groupPeerScreenVideoStreamIds.delete(d.from);
+        }
         const gTile=$("gc-grid")?.querySelector(`.gc-tile[data-peer="${CSS.escape(d.from)}"]`);
         if(gTile) gTile.classList.toggle("screen-tile", Boolean(d.screen));
         const rf=groupPeerRefreshFns.get(d.from);
@@ -11204,6 +11813,7 @@ async function _handleForwardedCallWsEvent(d){
 
 window.onCallWindowCloseRequested = function(){
   if(!IS_CALL_WINDOW) return;
+  syncCallAudioDuckingState(false, true);
   if(pc || currentCallWith) endCall(true);
   if(groupCallId !== null) leaveGroupCall(true);
 };
@@ -11350,6 +11960,9 @@ if(_callBc){
 
 window.addEventListener('beforeunload', ()=>{
   if(!IS_CALL_WINDOW){
+    if(pc || currentCallWith || groupCallId !== null || _externalCallMode){
+      syncCallAudioDuckingState(false, true);
+    }
     if(_externalCallMode){
       if(_externalCallMode === 'dm' && _externalCallPeer && ws && ws.readyState === 1){
         ws.send(JSON.stringify({ type: 'call_end', to: _externalCallPeer }));
@@ -11360,6 +11973,7 @@ window.addEventListener('beforeunload', ()=>{
       try{ if(_externalCallWinRef && !_externalCallWinRef.closed) _externalCallWinRef.close(); }catch(e){}
     }
   }else{
+    syncCallAudioDuckingState(false, true);
     if(pc || currentCallWith) endCall(true);
     if(groupCallId !== null) leaveGroupCall(true);
     if(_callBc) _callBc.postMessage({ type: 'call_win_closed' });

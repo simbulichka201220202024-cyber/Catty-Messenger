@@ -8,6 +8,8 @@ from fastapi import HTTPException, UploadFile
 import config
 import db
 
+log = config.get_logger("catty.media")
+
 
 def _delete_upload_files(urls: list[str] | None):
     if not urls:
@@ -15,7 +17,8 @@ def _delete_upload_files(urls: list[str] | None):
     base_dir = os.path.realpath(config.UPLOAD_DIR)
     try:
         active_files = db.get_active_upload_filenames()
-    except Exception:
+    except Exception as exc:
+        log.warning("Не удалось получить список активных файлов: %s", exc)
         active_files = set()
     for raw in urls:
         if not raw or not isinstance(raw, str):
@@ -29,8 +32,8 @@ def _delete_upload_files(urls: list[str] | None):
         if target.startswith(base_dir + os.sep) and os.path.isfile(target):
             try:
                 os.remove(target)
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Не удалось удалить файл %s: %s", target, exc)
 
 
 def compress_video(input_path: str, output_path: str) -> bool:
@@ -54,13 +57,13 @@ def compress_video(input_path: str, output_path: str) -> bool:
             **config._win_subprocess_kwargs(),
         )
         return True
-    except Exception as e:
+    except Exception as exc:
+        log.warning("Ошибка сжатия видео (%s): %s", input_path, exc)
         try:
             if os.path.exists(output_path):
                 os.remove(output_path)
-        except Exception:
-            pass
-        print(f"Video Compression Error: {e}")
+        except OSError as rm_exc:
+            log.debug("Не удалось удалить битый файл %s: %s", output_path, rm_exc)
         return False
 
 
@@ -87,13 +90,13 @@ def compress_image(input_path: str, output_path: str) -> bool:
             **config._win_subprocess_kwargs(),
         )
         return os.path.exists(output_path) and os.path.getsize(output_path) > 0
-    except Exception as e:
+    except Exception as exc:
+        log.warning("Ошибка сжатия изображения (%s): %s", input_path, exc)
         try:
             if os.path.exists(output_path):
                 os.remove(output_path)
-        except Exception:
-            pass
-        print(f"Image Compression Error: {e}")
+        except OSError as rm_exc:
+            log.debug("Не удалось удалить битый файл %s: %s", output_path, rm_exc)
         return False
 
 
@@ -103,12 +106,13 @@ def _sanitize_avatar_image(filepath: str, ext: str):
     except ImportError:
         return
     try:
+        with Image.open(filepath) as chk:
+            chk.verify()
         with Image.open(filepath) as im:
+            if ext == ".gif" and getattr(im, "is_animated", False):
+                return
             im = ImageOps.exif_transpose(im)
             fmt = "PNG" if ext == ".png" else ("WEBP" if ext == ".webp" else "JPEG")
-            if ext == ".gif" and getattr(im, "is_animated", False):
-                im.verify()
-                return
             if fmt == "JPEG":
                 if im.mode not in ("RGB", "L"):
                     im = im.convert("RGB")
@@ -127,8 +131,8 @@ def _sanitize_avatar_image(filepath: str, ext: str):
         try:
             if os.path.exists(filepath):
                 os.remove(filepath)
-        except OSError:
-            pass
+        except OSError as rm_exc:
+            log.debug("Не удалось удалить повреждённый аватар %s: %s", filepath, rm_exc)
         raise HTTPException(400, "Повреждённый файл изображения") from exc
 
 
@@ -167,8 +171,8 @@ async def _save_upload_streaming(upload: UploadFile, filepath: str, max_size: in
         try:
             if os.path.exists(filepath):
                 os.remove(filepath)
-        except Exception:
-            pass
+        except OSError as exc:
+            log.debug("Не удалось удалить временный файл %s: %s", filepath, exc)
         raise
 
 
@@ -190,10 +194,10 @@ def cleanup_stale_chunk_uploads(max_age_sec: float = 24 * 3600):
                         shutil.rmtree(p, ignore_errors=True)
                     else:
                         os.remove(p)
-            except OSError:
-                pass
-    except OSError:
-        pass
+            except OSError as exc:
+                log.debug("Ошибка очистки временного чанка %s: %s", p, exc)
+    except OSError as exc:
+        log.debug("Ошибка чтения каталога чанков %s: %s", chunk_root, exc)
 
 
 def iter_file_range(filepath: str, start: int, end: int, chunk_size: int = 1024 * 1024):

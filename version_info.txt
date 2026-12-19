@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 6, 2, 0),
-    prodvers=(2, 6, 2, 0),
+    filevers=(2, 6, 3, 0),
+    prodvers=(2, 6, 3, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,13 +16,13 @@ VSVersionInfo(
           '040904B0',
           [
             StringStruct('CompanyName', 'Simbi4ot'),
-            StringStruct('FileDescription', 'Catty Messenger by Simbi4ot'),
-            StringStruct('FileVersion', '2.6.2.0'),
+            StringStruct('FileDescription', 'Catty Messenger Desktop Application'),
+            StringStruct('FileVersion', '2.6.3.0'),
             StringStruct('InternalName', 'Catty'),
-            StringStruct('LegalCopyright', 'Simbi4ot'),
-            StringStruct('OriginalFilename', 'CattySetup.exe'),
+            StringStruct('LegalCopyright', 'Simbi4ot (GNU AGPL-3.0)'),
+            StringStruct('OriginalFilename', 'Catty.exe'),
             StringStruct('ProductName', 'Catty Messenger'),
-            StringStruct('ProductVersion', '2.6.2'),
+            StringStruct('ProductVersion', '2.6.3'),
           ]
         )
       ]

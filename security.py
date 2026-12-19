@@ -14,6 +14,8 @@ from fastapi import Cookie, Depends, Header, HTTPException, Query, Request, Resp
 import config
 import db
 
+log = config.get_logger("catty.security")
+
 _TRUSTED_HOST_PINS_PATH = os.path.join(db.APP_DATA, "trusted_hosts.json")
 _MEDIA_TOKEN_TTL = 24 * 3600
 _media_secret_cache: str | None = None
@@ -81,7 +83,8 @@ def verify_media_token(mt: str | None) -> str | None:
         if not username or time.time() > exp:
             return None
         return username
-    except Exception:
+    except (ValueError, UnicodeDecodeError) as exc:
+        log.debug("Некорректный media-токен: %s", exc)
         return None
 
 
@@ -183,15 +186,15 @@ def _collect_local_ipv4s() -> list[str]:
         radmin_ip = config.get_radmin_ip()
         if radmin_ip and radmin_ip not in ips:
             ips.append(radmin_ip)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Не удалось получить Radmin IP для SAN: %s", exc)
     try:
         for addr in socket.getaddrinfo(socket.gethostname(), None, family=socket.AF_INET):
             ip = addr[4][0]
             if ip and ip not in ips:
                 ips.append(ip)
-    except Exception:
-        pass
+    except OSError as exc:
+        log.debug("Не удалось получить локальные IPv4 адреса хоста: %s", exc)
     return ips
 
 
@@ -257,8 +260,8 @@ def _load_or_create_root_ca(ca_cert_path: str, ca_key_path: str):
             ca_exp = getattr(ca_cert, "not_valid_after_utc", None) or ca_cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
             if ca_bc.ca and ca_exp > now + dt.timedelta(days=30):
                 return ca_key, ca_cert
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Перевыпуск локального Root CA после ошибки чтения: %s", exc)
 
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     ca_name = x509.Name([
@@ -343,7 +346,7 @@ def generate_ssl_certs() -> bool:
             try:
                 san_entries.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
             except ValueError:
-                pass
+                log.debug("Пропущен некорректный SAN IP: %s", ip_str)
         now = dt.datetime.now(dt.timezone.utc)
         ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
         cert = (
@@ -382,8 +385,8 @@ def generate_ssl_certs() -> bool:
         with open(fullchain_path, "wb") as f:
             f.write(leaf_pem.rstrip() + b"\n" + ca_pem)
         return True
-    except Exception as e:
-        print(f"SSL Error: {e}")
+    except Exception as exc:
+        log.exception("Ошибка генерации SSL-сертификата: %s", exc)
         return False
 
 
@@ -406,7 +409,8 @@ def verify_leaf_signed_by_ca(leaf_pem: bytes, ca_pem: bytes) -> bool:
             leaf.signature_hash_algorithm,
         )
         return True
-    except Exception:
+    except Exception as exc:
+        log.warning("Проверка подписи сертификата Root CA не пройдена: %s", exc)
         return False
 
 
@@ -426,7 +430,8 @@ def get_cert_fingerprints(der_cert: bytes) -> tuple[str, str]:
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         )
         spki_b64 = base64.b64encode(hashlib.sha256(spki_der).digest()).decode("ascii")
-    except Exception:
+    except Exception as exc:
+        log.debug("Не удалось извлечь SPKI-отпечаток: %s", exc)
         spki_b64 = ""
     return (cert_sha256, spki_b64)
 
@@ -438,8 +443,8 @@ def _load_trusted_pins_map() -> dict[str, dict[str, Any]]:
                 data = json.load(f)
                 if isinstance(data, dict):
                     return data
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError) as exc:
+        log.warning("Ошибка чтения trusted_hosts.json: %s", exc)
     return {}
 
 
@@ -450,21 +455,26 @@ def _save_trusted_pins_map(pins: dict[str, dict[str, Any]]):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(pins, f, ensure_ascii=False, indent=2)
         os.replace(tmp, _TRUSTED_HOST_PINS_PATH)
-    except Exception:
-        pass
+    except OSError as exc:
+        log.warning("Ошибка записи trusted_hosts.json: %s", exc)
 
 
-def get_trusted_host_pin(host: str) -> dict[str, Any] | None:
+def get_trusted_host_pin(host: str, port: int | None = None) -> dict[str, Any] | None:
     pins = _load_trusted_pins_map()
+    if port is not None:
+        entry = pins.get(f"{host}:{int(port)}")
+        if isinstance(entry, dict):
+            return entry
     entry = pins.get(host)
     return entry if isinstance(entry, dict) else None
 
 
-def save_trusted_host_pin(host: str, cert_sha256: str, spki_b64: str):
+def save_trusted_host_pin(host: str, cert_sha256: str, spki_b64: str, port: int | None = None):
     if not host or not cert_sha256:
         return
     pins = _load_trusted_pins_map()
-    pins[host] = {
+    pin_key = f"{host}:{int(port)}" if port is not None else host
+    pins[pin_key] = {
         "cert_sha256": cert_sha256.upper(),
         "spki_b64": spki_b64,
         "updated_at": int(time.time()),

@@ -12,6 +12,7 @@ env/
 # PyInstaller / Installer builds
 build/
 dist/
+Output/
 *.spec
 payload/
 payload.zip

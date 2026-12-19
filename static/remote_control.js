@@ -22,18 +22,18 @@
 
     let rawParam = '';
     try {
+      try { localStorage.removeItem('catty_client_agent'); } catch (_e) {}
       const hash = String(window.location.hash || '');
       const m = hash.match(/catty_agent=([^&]+)/);
       if (m && m[1]) {
         rawParam = decodeURIComponent(m[1]);
         try {
           sessionStorage.setItem('catty_client_agent', rawParam);
-          localStorage.setItem('catty_client_agent', rawParam);
           const cleanHash = hash.replace(/([#&])catty_agent=[^&]+&?/, '$1').replace(/[#&]$/, '');
           history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
         } catch (_e) {}
       } else {
-        rawParam = sessionStorage.getItem('catty_client_agent') || localStorage.getItem('catty_client_agent') || '';
+        rawParam = sessionStorage.getItem('catty_client_agent') || '';
       }
     } catch (_e) {}
 
@@ -105,6 +105,10 @@
                 window.acceptCall();
               } else if (msg.act === 'reject_call' && typeof window.rejectCall === 'function') {
                 window.rejectCall();
+              } else if (msg.act === 'accept_group_call' && typeof window.acceptGroupIncomingCall === 'function') {
+                window.acceptGroupIncomingCall();
+              } else if (msg.act === 'reject_group_call' && typeof window.dismissGroupIncomingCall === 'function') {
+                window.dismissGroupIncomingCall();
               } else if (msg.act === 'open_group' && msg.group_id && typeof window.openGroup === 'function') {
                 window.openGroup(Number(msg.group_id));
               } else if (msg.act === 'open_chat' && msg.peer && typeof window.openChat === 'function') {
@@ -227,10 +231,10 @@
       }
     },
 
-    async hidePopup() {
+    async hidePopup(force = false) {
       if (!agentCfg || agentCfg.role !== 'client') return false;
       try {
-        await this.req('/popup/hide', { method: 'POST' });
+        await this.req(`/popup/hide?force=${force ? '1' : '0'}`, { method: 'POST' });
         return true;
       } catch (_e) {
         return false;
@@ -274,6 +278,34 @@
       try {
         await this.req(`/save/abort?save_id=${encodeURIComponent(saveId)}`, { method: 'POST' });
       } catch (_e) {}
+    },
+
+    async getAudioCapabilities() {
+      if (!agentCfg) return { is_windows: false, wasapi_available: false, process_loopback_available: false, ducking_available: false };
+      try {
+        const res = await this.req('/audio/capabilities');
+        return await res.json();
+      } catch (_e) {
+        return { is_windows: false, wasapi_available: false, process_loopback_available: false, ducking_available: false };
+      }
+    },
+
+    async setAudioDucking(enabled, targetPct = 50, keepalive = false) {
+      if (!agentCfg) return { ok: false, supported: false };
+      try {
+        const res = await this.req('/audio/ducking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            enabled: Boolean(enabled),
+            target_pct: Math.max(0, Math.min(100, parseInt(targetPct, 10) || 0))
+          }),
+          keepalive: Boolean(keepalive)
+        });
+        return await res.json();
+      } catch (_e) {
+        return { ok: false };
+      }
     }
   };
 
@@ -317,7 +349,9 @@
     sysAudioSource: null,
     sysAudioGain: null,
     sysAudioTrack: null,
-    sysAudioMuted: false
+    sysAudioSourceKind: '',
+    sysAudioMuted: false,
+    wasapiSession: null
   };
 
   const $id = (id) => document.getElementById(id);
@@ -403,12 +437,12 @@
     localAgent.sendWs({ t: 'rc_guard', active: Boolean(isLocalSharing() && state.sharerAllowInput) });
   }
 
-  function setPeerOwnerBusy(busy, durationMs = 2800) {
+  function setPeerOwnerBusy(busy, durationMs = 1100) {
     clearTimeout(state.peerOwnerBusyTimer);
     state.peerOwnerBusyTimer = null;
     state.peerOwnerBusy = Boolean(busy);
     if (state.peerOwnerBusy) {
-      const waitMs = Math.max(800, Math.min(8000, Number(durationMs || 2800) + 450));
+      const waitMs = Math.max(600, Math.min(5000, Number(durationMs || 1100) + 350));
       state.peerOwnerBusyTimer = setTimeout(() => {
         state.peerOwnerBusy = false;
         state.peerOwnerBusyTimer = null;
@@ -495,8 +529,8 @@
         ctrlBtn.style.display = state.peerAllowInput ? 'inline-flex' : 'none';
         ctrlBtn.classList.toggle('active', state.viewerCapturingInput && !state.peerOwnerBusy);
         ctrlBtn.textContent = state.peerOwnerBusy
-          ? '❌ Владелец управляет ПК'
-          : (state.viewerCapturingInput ? '🖱️ Управление: ВКЛ (пауза)' : '🖱️ Управление: пауза');
+          ? '✋ Владелец за ПК'
+          : (state.viewerCapturingInput ? '🖱️ Управление: Вкл' : '🖱️ Управлять экраном');
       }
       if (pasteBtn) {
         pasteBtn.style.display = state.peerAllowClipboard ? 'inline-flex' : 'none';
@@ -759,8 +793,15 @@
     const allowedAsViewer = Boolean(state.peerAllowClipboard && !sharingNow);
     if ((!allowedAsSharer && !allowedAsViewer) || !state.incomingBatch || !state.incomingBatch.currentFile) return;
     const cf = state.incomingBatch.currentFile;
+    const nextSize = cf.received + (buf.byteLength || 0);
+    if (nextSize > 100 * 1024 * 1024) {
+      state.incomingBatch = null;
+      setStatusHudProgress('');
+      showToast('Входящий файл превышает лимит 100 МБ и отменён', 3000);
+      return;
+    }
     cf.chunks.push(buf);
-    cf.received += buf.byteLength || 0;
+    cf.received = nextSize;
     const pct = cf.size > 0 ? Math.min(100, Math.round((cf.received / cf.size) * 100)) : 100;
     setStatusHudProgress(`📥 ${cf.name}: ${pct}%`);
   }
@@ -1128,14 +1169,166 @@
     });
   }
 
-  function attachSystemAudioToMix(track) {
-    detachSystemAudioFromMix();
+  function stopWasapiScreenAudio() {
+    const sess = state.wasapiSession;
+    state.wasapiSession = null;
+    if (!sess) return;
+    try {
+      if (sess.ws && sess.ws.readyState === 1) {
+        try { sess.ws.send('stop'); } catch (_e) {}
+      }
+      if (sess.ws) sess.ws.close();
+    } catch (_e) {}
+    try { if (sess.workletNode) sess.workletNode.disconnect(); } catch (_e) {}
+    try { if (sess.destNode) sess.destNode.disconnect(); } catch (_e) {}
+    try { if (sess.track) sess.track.stop(); } catch (_e) {}
+    try { if (sess.ctx && sess.ctx.state !== 'closed') sess.ctx.close(); } catch (_e) {}
+  }
+
+  async function startWasapiScreenAudio(mode = 'auto') {
+    if (!agentCfg) return null;
+    stopWasapiScreenAudio();
+
+    const ver = encodeURIComponent(window.CATTY_ASSET_VERSION || window.CATTY_APP_VERSION || '2.6.3');
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) throw new Error('AudioContext недоступен');
+
+    let ctx;
+    try {
+      ctx = new Ctx({ sampleRate: 48000, latencyHint: 'interactive' });
+    } catch (_e) {
+      ctx = new Ctx({ latencyHint: 'interactive' });
+    }
+    let workletNode = null;
+    let track = null;
+    let destNode = null;
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      if (!ctx.audioWorklet) {
+        throw new Error('AudioWorklet недоступен');
+      }
+      await ctx.audioWorklet.addModule(`/static/wasapi-worklet.js?v=${ver}`);
+
+      workletNode = new AudioWorkletNode(ctx, 'catty-wasapi-source', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2]
+      });
+      destNode = ctx.createMediaStreamDestination();
+      try {
+        destNode.channelCount = 2;
+        destNode.channelCountMode = 'explicit';
+        destNode.channelInterpretation = 'speakers';
+      } catch (_e) {}
+      workletNode.connect(destNode);
+
+      track = destNode.stream.getAudioTracks()[0] || null;
+      if (!track) {
+        throw new Error('Не удалось создать аудиодорожку WASAPI');
+      }
+      try { track.contentHint = 'music'; } catch (_e) {}
+    } catch (initErr) {
+      try { if (workletNode) workletNode.disconnect(); } catch (_e) {}
+      try { if (track) track.stop(); } catch (_e) {}
+      try { if (ctx && ctx.state !== 'closed') ctx.close(); } catch (_e) {}
+      throw initErr;
+    }
+
+    const wsUrl = `${agentCfg.wsBase}${agentCfg.prefix}/audio_stream?token=${encodeURIComponent(agentCfg.token)}&mode=${encodeURIComponent(mode || 'auto')}`;
+    const sock = new WebSocket(wsUrl);
+    sock.binaryType = 'arraybuffer';
+
+    const sess = {
+      ws: sock,
+      ctx,
+      workletNode,
+      destNode,
+      track,
+      stream: destNode.stream,
+      captureMode: ''
+    };
+    state.wasapiSession = sess;
+
+    try {
+      const startInfo = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Таймаут запуска WASAPI-захвата')), 5000);
+        sock.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            try {
+              const j = JSON.parse(ev.data);
+              if (j.t === 'started') {
+                clearTimeout(timer);
+                resolve(j);
+              } else if (j.t === 'error') {
+                clearTimeout(timer);
+                reject(new Error(j.error || 'WASAPI error'));
+              }
+            } catch (_e) {}
+          } else if (ev.data instanceof ArrayBuffer) {
+            try { workletNode.port.postMessage(ev.data, [ev.data]); } catch (_e) {}
+          }
+        };
+        sock.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Ошибка подключения к аудио-агенту WASAPI'));
+        };
+        sock.onclose = (ev) => {
+          clearTimeout(timer);
+          if (!sess.captureMode) {
+            reject(new Error(`Аудио-агент закрыл соединение (${ev.code || 0})`));
+          }
+        };
+      });
+
+      sess.captureMode = startInfo.mode || 'loopback';
+      sock.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          try {
+            workletNode.port.postMessage(ev.data, [ev.data]);
+          } catch (_e) {}
+        }
+      };
+      sock.onclose = () => {
+        if (state.wasapiSession === sess) {
+          stopWasapiScreenAudio();
+        }
+      };
+      return {
+        track,
+        stream: destNode.stream,
+        captureMode: sess.captureMode,
+        stop: () => {
+          if (state.wasapiSession === sess) stopWasapiScreenAudio();
+        }
+      };
+    } catch (err) {
+      if (state.wasapiSession === sess) stopWasapiScreenAudio();
+      else {
+        try { sock.close(); } catch (_e) {}
+        try { workletNode.disconnect(); } catch (_e) {}
+        try { track.stop(); } catch (_e) {}
+        try { ctx.close(); } catch (_e) {}
+      }
+      throw err;
+    }
+  }
+
+  function attachSystemAudioToMix(track, opts = {}) {
+    const keepWasapi = Boolean(opts && opts.keepWasapi);
+    detachSystemAudioFromMix({ keepWasapi });
     if (!track) return false;
     try {
       try { track.contentHint = 'music'; } catch (_e) {}
-      if (typeof track.applyConstraints === 'function') {
+      const sourceKind = (opts && opts.sourceKind) || (state.wasapiSession && state.wasapiSession.track === track ? 'wasapi' : 'browser_pure');
+      state.sysAudioSourceKind = sourceKind;
+      if (sourceKind !== 'wasapi' && typeof track.applyConstraints === 'function') {
+        const aecOn = opts && typeof opts.aecOn === 'boolean'
+          ? opts.aecOn
+          : (typeof window.getScreenAudioEchoCancelPref === 'function' ? window.getScreenAudioEchoCancelPref() : false);
         track.applyConstraints({
-          echoCancellation: false,
+          echoCancellation: Boolean(aecOn),
           noiseSuppression: false,
           autoGainControl: false
         }).catch(() => {});
@@ -1152,7 +1345,10 @@
     }
   }
 
-  function detachSystemAudioFromMix() {
+  function detachSystemAudioFromMix(opts = {}) {
+    if (!(opts && opts.keepWasapi)) {
+      stopWasapiScreenAudio();
+    }
     if (state.sysAudioSource) {
       try { state.sysAudioSource.disconnect(); } catch (_e) {}
       state.sysAudioSource = null;
@@ -1165,6 +1361,7 @@
       try { state.sysAudioTrack.onended = null; state.sysAudioTrack.stop(); } catch (_e) {}
       state.sysAudioTrack = null;
     }
+    state.sysAudioSourceKind = '';
     state.sharerAudio = false;
     state.sysAudioMuted = false;
     if (typeof window.clearDedicatedSystemAudioSenders === 'function') {
@@ -1217,8 +1414,14 @@
     localAgent,
     setupPeerChannels,
     attachDataChannel,
+    hasDataChannels: () => Boolean(
+      (state.ctrlDc && state.ctrlDc.readyState !== 'closed') ||
+      (state.mouseDc && state.mouseDc.readyState !== 'closed')
+    ),
     handleWsRemoteSignal: (payload) => handleRemoteMessage(payload),
     broadcastShareState,
+    startWasapiScreenAudio,
+    stopWasapiScreenAudio,
     attachSystemAudioToMix,
     detachSystemAudioFromMix,
     toggleSystemAudioMute,
