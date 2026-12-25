@@ -26,6 +26,25 @@ import ws_server
 
 log = config.get_logger("catty.api")
 
+_cached_splash_logo_uri: str | None = None
+
+
+def _get_cached_splash_logo_uri() -> str:
+    global _cached_splash_logo_uri
+    if _cached_splash_logo_uri is not None:
+        return _cached_splash_logo_uri
+    import base64
+    try:
+        logo_path = config.resource_path(os.path.join("static", "catty_logo.png"))
+        if os.path.isfile(logo_path) and os.path.getsize(logo_path) <= 256 * 1024:
+            with open(logo_path, "rb") as f:
+                _cached_splash_logo_uri = "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
+            return _cached_splash_logo_uri
+    except OSError:
+        pass
+    _cached_splash_logo_uri = ""
+    return ""
+
 _DEFAULT_README_FALLBACK = """# Catty Messenger
 
 ВАЖНО: НЕ ВЫТАСКИВАЙТЕ Catty.exe ИЗ ЭТОЙ ПАПКИ!
@@ -734,14 +753,24 @@ def register_api_routes(app: FastAPI):
         if not security._is_localhost_request(request):
             raise HTTPException(403, "Доступно только Хосту на этом ПК")
         _require_host_bridge_token(request)
-        t_name = data.theme if data.theme in config._SPLASH_THEME_PALETTES else "midnight"
-        acc = data.accent.strip() if config._HEX_COLOR_RE.match((data.accent or "").strip()) else ""
+        ht = config._sanitize_host_theme(data.model_dump() if hasattr(data, "model_dump") else data.dict())
         prefs = config._load_launcher_prefs()
-        cur = prefs.get("host_theme") if isinstance(prefs.get("host_theme"), dict) else {}
-        if cur.get("theme") != t_name or (cur.get("accent") or "") != acc:
-            prefs["host_theme"] = {"theme": t_name, "accent": acc}
+        cur = config._sanitize_host_theme(prefs.get("host_theme"))
+        by_user = prefs.get("host_themes_by_user") if isinstance(prefs.get("host_themes_by_user"), dict) else {}
+        changed = cur != ht
+        if ht["user"]:
+            prev_u = by_user.get(ht["user"])
+            if prev_u != ht:
+                by_user[ht["user"]] = ht
+                changed = True
+            if len(by_user) > 20:
+                oldest = next(iter(by_user))
+                by_user.pop(oldest, None)
+        if changed:
+            prefs["host_theme"] = ht
+            prefs["host_themes_by_user"] = by_user
             config._save_launcher_prefs(prefs)
-        return {"status": "ok", "theme": t_name, "accent": acc}
+        return {"status": "ok", **ht}
 
     @app.get("/host/network_info")
     async def host_network_info(request: Request, user: str = Depends(security.current_user)):
@@ -1402,6 +1431,8 @@ def register_api_routes(app: FastAPI):
                 "/static/emoji/emoji_data.js", "/static/studio.js", "/static/camera_fx.js",
                 "/static/wasapi-worklet.js", "/static/noise_worklet.js",
                 "/static/remote_control.js", "/static/mega.js", "/static/mega.css",
+                "/static/themes.css", "/static/themes.js",
+                "/static/events.js", "/static/beta.js",
             ):
                 raw_html = re.sub(
                     rf'({re.escape(asset)})(?:\?v=[^"\'\s<>]*)?',
@@ -1414,6 +1445,8 @@ def register_api_routes(app: FastAPI):
             html = raw_html
         host_info = None
         local_agent = None
+        host_theme_payload = None
+        host_preload_css = ""
         if security._is_localhost_request(request):
             host_ip = await asyncio.to_thread(config.get_radmin_ip)
             port = config.runtime_state["https_port"]
@@ -1426,12 +1459,54 @@ def register_api_routes(app: FastAPI):
                 "ws_path": "/ws/host_remote",
                 "role": "host",
             }
+            if not is_call_win:
+                prefs = config._load_launcher_prefs()
+                ht = config._sanitize_host_theme(prefs.get("host_theme"))
+                by_user = prefs.get("host_themes_by_user") if isinstance(prefs.get("host_themes_by_user"), dict) else {}
+                pal = config._resolve_splash_palette(ht["theme"], ht["accent"], overrides=ht)
+                host_theme_payload = {"active": ht, "by_user": by_user, "palette": pal}
+                host_preload_css = (
+                    f'<style id="catty-host-preload-css">'
+                    f':root{{--bg-canvas:{pal["bg_canvas"]};--bg-surface:{pal["bg_surface"]};'
+                    f'--bg-elevated:{pal["bg_surface"]};--border-hairline:{pal["border"]};'
+                    f'--text-primary:{pal["text_primary"]};--text-secondary:{pal["text_muted"]};'
+                    f'--text-muted:{pal["text_muted"]};--accent:{pal["accent"]};'
+                    f'--accent-soft:{pal["accent"]}26;}}'
+                    f'html,body{{background:{pal["bg_canvas"]};color:{pal["text_primary"]};}}'
+                    f'</style>'
+                )
+                # Вшиваем логотип сплэша прямо в HTML, чтобы иконка появлялась мгновенно с первого кадра
+                try:
+                    logo_data_uri = _get_cached_splash_logo_uri()
+                    if logo_data_uri:
+                        html = html.replace(
+                            f'<img src="/static/catty_logo.png?v={config.ASSET_VERSION}" alt="Catty" decoding="async"',
+                            f'<img src="{logo_data_uri}" alt="Catty" decoding="sync"',
+                            1,
+                        )
+                except Exception:
+                    pass
+        ht_json = json.dumps(host_theme_payload, ensure_ascii=False).replace("</", "<\\/")
         boot_script = (
+            f'{host_preload_css}'
             f'<script>window.CATTY_APP_VERSION={json.dumps(config.APP_VERSION)};'
             f'window.CATTY_ASSET_VERSION={json.dumps(config.ASSET_VERSION)};'
             f'window.CATTY_HOST_INFO={json.dumps(host_info, ensure_ascii=False)};'
-            f'window.CATTY_LOCAL_AGENT={json.dumps(local_agent, ensure_ascii=False)};</script>'
+            f'window.CATTY_LOCAL_AGENT={json.dumps(local_agent, ensure_ascii=False)};'
+            f'window.CATTY_HOST_THEME={ht_json};</script>'
         )
+        if '<meta charset="utf-8">' in html and host_preload_css:
+            head_early = (
+                f'{host_preload_css}'
+                f'<script>window.CATTY_HOST_THEME={ht_json};</script>'
+            )
+            html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + head_early, 1)
+            boot_script = (
+                f'<script>window.CATTY_APP_VERSION={json.dumps(config.APP_VERSION)};'
+                f'window.CATTY_ASSET_VERSION={json.dumps(config.ASSET_VERSION)};'
+                f'window.CATTY_HOST_INFO={json.dumps(host_info, ensure_ascii=False)};'
+                f'window.CATTY_LOCAL_AGENT={json.dumps(local_agent, ensure_ascii=False)};</script>'
+            )
         if '<script src="/static/crypto.js' in html:
             html = html.replace('<script src="/static/crypto.js', boot_script + '\n<script src="/static/crypto.js', 1)
         elif "</head>" in html:

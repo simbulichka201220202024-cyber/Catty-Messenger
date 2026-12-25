@@ -218,6 +218,70 @@ function saveAppearanceConfig(cfg, options = {}) {
   } catch (e) {}
 }
 
+window.syncHostThemeToServer = function (cfgOverride, force = false) {
+  try {
+    const h = location.hostname;
+    if (h !== "127.0.0.1" && h !== "localhost") return;
+    const cfg = cfgOverride || (typeof getAppearanceConfig === "function" ? getAppearanceConfig() : {});
+    const themeKey = CATTY_THEMES[cfg.theme] ? cfg.theme : "midnight";
+    const accentVal = /^#[0-9a-fA-F]{6}$/.test(cfg.accent || "") ? cfg.accent : "";
+    let userVal = "";
+    try {
+      userVal = (typeof me === "string" && me) || localStorage.getItem("catty_me") || "";
+    } catch (e) {}
+    let customEnabled = false;
+    let bgCanvas = "";
+    let bgSurface = "";
+    let textPrimary = "";
+    let customAccent = "";
+    let fontFamily = "default";
+    let fontScope = "all";
+    try {
+      const stRaw = (userVal && localStorage.getItem(`catty_v27_style_${userVal}`)) || localStorage.getItem("catty_v27_style") || "";
+      if (stRaw) {
+        const st = JSON.parse(stRaw);
+        if (st && typeof st === "object") {
+          customEnabled = Boolean(st.enabled);
+          if (customEnabled) {
+            if (/^#[0-9a-fA-F]{6}$/.test(st.bgColor1 || "")) bgCanvas = st.bgColor1;
+            if (/^#[0-9a-fA-F]{6}$/.test(st.sidebarBg || "")) bgSurface = st.sidebarBg;
+            if (/^#[0-9a-fA-F]{6}$/.test(st.textColor || "")) textPrimary = st.textColor;
+            if (/^#[0-9a-fA-F]{6}$/.test(st.accentColor || "")) customAccent = st.accentColor;
+          }
+          if (typeof st.fontFamily === "string" && st.fontFamily) {
+            fontFamily = st.fontFamily === "pixel_classic" ? "pixel_soft" : st.fontFamily;
+          }
+          fontScope = st.fontScope === "headers" ? "headers" : "all";
+        }
+      }
+    } catch (e) {}
+    const payload = {
+      theme: themeKey,
+      accent: customAccent || accentVal,
+      user: userVal,
+      custom_enabled: customEnabled,
+      bg_canvas: bgCanvas,
+      bg_surface: bgSurface,
+      text_primary: textPrimary,
+      font_family: fontFamily,
+      font_scope: fontScope,
+    };
+    const sig = JSON.stringify(payload);
+    if (!force && window._lastSyncedHostTheme === sig) return;
+    window._lastSyncedHostTheme = sig;
+    const hdr = { "Content-Type": "application/json" };
+    if (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token) {
+      hdr["X-Catty-Agent-Token"] = window.CATTY_LOCAL_AGENT.token;
+    }
+    fetch("/host/theme", {
+      method: "POST",
+      headers: hdr,
+      body: sig,
+      keepalive: true,
+    }).catch(() => {});
+  } catch (e) {}
+};
+
 let _themeTransitionTimer = null;
 function applyAppearance(cfgInput, opts = {}) {
   const cfg = cfgInput || getAppearanceConfig();
@@ -256,24 +320,8 @@ function applyAppearance(cfgInput, opts = {}) {
   root.classList.toggle("theme-light", Boolean(theme.isLight));
 
   try {
-    const h = location.hostname;
-    if (h === "127.0.0.1" || h === "localhost") {
-      const themeKey = CATTY_THEMES[cfg.theme] ? cfg.theme : "midnight";
-      const accentVal = /^#[0-9a-fA-F]{6}$/.test(cfg.accent || "") ? cfg.accent : "";
-      const sig = `${themeKey}|${accentVal}`;
-      if (window._lastSyncedHostTheme !== sig) {
-        window._lastSyncedHostTheme = sig;
-        const hdr = { "Content-Type": "application/json" };
-        if (window.CATTY_LOCAL_AGENT && window.CATTY_LOCAL_AGENT.token) {
-          hdr["X-Catty-Agent-Token"] = window.CATTY_LOCAL_AGENT.token;
-        }
-        fetch("/host/theme", {
-          method: "POST",
-          headers: hdr,
-          body: JSON.stringify({ theme: themeKey, accent: accentVal }),
-          keepalive: true,
-        }).catch(() => {});
-      }
+    if (typeof window.syncHostThemeToServer === "function") {
+      window.syncHostThemeToServer(cfg);
     }
   } catch (e) {}
 
@@ -739,6 +787,38 @@ const CATTY_MSG_TONES = {
       { f: 987.77, t: 0.085, d: 0.22, type: "sine", vol: 0.24, attack: 0.012 },
     ],
   },
+  // --- От автора · Новогодние ---
+  xmas_classic: {
+    name: "Catty (Новогодний)",
+    desc: "Классический перелив Catty + мягкий звон бубенца",
+    category: "holiday",
+    notes: [
+      { f: 600, fEnd: 900, t: 0, d: 0.15, type: "sine", vol: 0.28, attack: 0.01 },
+      { f: 1567.98, t: 0.1, d: 0.18, type: "sine", vol: 0.16, attack: 0.008 },
+      { f: 2093.0, t: 0.17, d: 0.26, type: "sine", vol: 0.14, attack: 0.008 },
+    ],
+  },
+  jingle_pop: {
+    name: "Снежный бубенец",
+    desc: "Короткий праздничный отрывок Jingle Bells",
+    category: "holiday",
+    notes: [
+      { f: 659.25, t: 0, d: 0.11, type: "triangle", vol: 0.22, attack: 0.01 },
+      { f: 659.25, t: 0.13, d: 0.11, type: "triangle", vol: 0.22, attack: 0.01 },
+      { f: 659.25, t: 0.26, d: 0.22, type: "sine", vol: 0.25, attack: 0.01 },
+      { f: 1318.5, t: 0.26, d: 0.22, type: "sine", vol: 0.1, attack: 0.012 },
+    ],
+  },
+  frost_chime: {
+    name: "Хрустальный иней",
+    desc: "Нежный зимний колокольчик E6 → B5 → G6",
+    category: "holiday",
+    notes: [
+      { f: 1318.5, t: 0, d: 0.16, type: "sine", vol: 0.18, attack: 0.01 },
+      { f: 987.77, t: 0.09, d: 0.18, type: "sine", vol: 0.18, attack: 0.01 },
+      { f: 1567.98, t: 0.18, d: 0.3, type: "sine", vol: 0.2, attack: 0.012 },
+    ],
+  },
 };
 
 const CATTY_CALL_TONES = {
@@ -797,6 +877,101 @@ const CATTY_CALL_TONES = {
       { f: 554.37, t: 0.16, d: 0.22, type: "sine", vol: 0.32, attack: 0.025 },
       { f: 659.25, t: 0.32, d: 0.24, type: "sine", vol: 0.34, attack: 0.025 },
       { f: 880, t: 0.48, d: 0.42, type: "sine", vol: 0.28, attack: 0.03 },
+    ],
+  },
+  // --- От автора · Новогодние ---
+  we_wish: {
+    name: "We Wish You a Merry Christmas",
+    desc: "Новогодняя классика на мягких колокольчиках Catty",
+    category: "holiday",
+    notes: [
+      { f: 392.0, t: 0.0, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 523.25, t: 0.28, d: 0.26, type: "triangle", vol: 0.34, attack: 0.02 },
+      { f: 523.25, t: 0.56, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 587.33, t: 0.70, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 523.25, t: 0.84, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 493.88, t: 0.98, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 440.0, t: 1.12, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 440.0, t: 1.40, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 440.0, t: 1.68, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 587.33, t: 1.96, d: 0.26, type: "triangle", vol: 0.34, attack: 0.02 },
+      { f: 587.33, t: 2.24, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 659.25, t: 2.38, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 587.33, t: 2.52, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 523.25, t: 2.66, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 493.88, t: 2.80, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 392.0, t: 3.08, d: 0.26, type: "triangle", vol: 0.3, attack: 0.02 },
+      { f: 392.0, t: 3.36, d: 0.26, type: "triangle", vol: 0.3, attack: 0.02 },
+      { f: 659.25, t: 3.64, d: 0.26, type: "triangle", vol: 0.34, attack: 0.02 },
+      { f: 659.25, t: 3.92, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 698.46, t: 4.06, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 659.25, t: 4.20, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 587.33, t: 4.34, d: 0.13, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 523.25, t: 4.48, d: 0.28, type: "triangle", vol: 0.34, attack: 0.02 },
+      { f: 440.0, t: 4.78, d: 0.26, type: "triangle", vol: 0.3, attack: 0.02 },
+      { f: 392.0, t: 5.06, d: 0.13, type: "sine", vol: 0.28, attack: 0.015 },
+      { f: 392.0, t: 5.20, d: 0.13, type: "sine", vol: 0.28, attack: 0.015 },
+      { f: 440.0, t: 5.34, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 587.33, t: 5.62, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 493.88, t: 5.90, d: 0.26, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 523.25, t: 6.18, d: 0.56, type: "sine", vol: 0.36, attack: 0.03 },
+      { f: 1046.5, t: 6.18, d: 0.56, type: "sine", vol: 0.14, attack: 0.035 },
+    ],
+  },
+  jingle_bells: {
+    name: "Jingle Bells",
+    desc: "Уютные зимние колокольчики в мягком тоне Catty",
+    category: "holiday",
+    notes: [
+      // Jingle bells, jingle bells, jingle all the way!
+      { f: 659.25, t: 0.0, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 0.22, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 0.44, d: 0.38, type: "sine", vol: 0.34, attack: 0.02 },
+      { f: 659.25, t: 0.88, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 1.10, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 1.32, d: 0.38, type: "sine", vol: 0.34, attack: 0.02 },
+      { f: 659.25, t: 1.76, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 783.99, t: 1.98, d: 0.18, type: "triangle", vol: 0.32, attack: 0.018 },
+      { f: 523.25, t: 2.20, d: 0.27, type: "triangle", vol: 0.32, attack: 0.02 },
+      { f: 587.33, t: 2.50, d: 0.11, type: "sine", vol: 0.3, attack: 0.015 },
+      { f: 659.25, t: 2.64, d: 0.56, type: "sine", vol: 0.35, attack: 0.025 },
+      // Oh what fun it is to ride in a one-horse open sleigh!
+      { f: 698.46, t: 3.30, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 698.46, t: 3.52, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 698.46, t: 3.74, d: 0.27, type: "triangle", vol: 0.32, attack: 0.018 },
+      { f: 698.46, t: 4.04, d: 0.11, type: "sine", vol: 0.28, attack: 0.015 },
+      { f: 698.46, t: 4.18, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 4.40, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 4.62, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 659.25, t: 4.84, d: 0.10, type: "sine", vol: 0.26, attack: 0.014 },
+      { f: 659.25, t: 4.96, d: 0.10, type: "sine", vol: 0.26, attack: 0.014 },
+      { f: 783.99, t: 5.10, d: 0.18, type: "triangle", vol: 0.32, attack: 0.018 },
+      { f: 783.99, t: 5.32, d: 0.18, type: "triangle", vol: 0.32, attack: 0.018 },
+      { f: 698.46, t: 5.54, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 587.33, t: 5.76, d: 0.18, type: "triangle", vol: 0.3, attack: 0.018 },
+      { f: 523.25, t: 5.98, d: 0.72, type: "sine", vol: 0.36, attack: 0.028 },
+      { f: 1046.5, t: 5.98, d: 0.72, type: "sine", vol: 0.13, attack: 0.032 },
+    ],
+  },
+  silent_night: {
+    name: "Тихая ночь",
+    desc: "Спокойная тёплая рождественская колыбельная",
+    category: "holiday",
+    notes: [
+      { f: 392.0, t: 0.0, d: 0.42, type: "sine", vol: 0.32, attack: 0.03 },
+      { f: 440.0, t: 0.44, d: 0.18, type: "sine", vol: 0.28, attack: 0.025 },
+      { f: 392.0, t: 0.64, d: 0.34, type: "sine", vol: 0.3, attack: 0.03 },
+      { f: 329.63, t: 1.0, d: 0.66, type: "triangle", vol: 0.32, attack: 0.035 },
+      { f: 392.0, t: 1.72, d: 0.42, type: "sine", vol: 0.32, attack: 0.03 },
+      { f: 440.0, t: 2.16, d: 0.18, type: "sine", vol: 0.28, attack: 0.025 },
+      { f: 392.0, t: 2.36, d: 0.34, type: "sine", vol: 0.3, attack: 0.03 },
+      { f: 329.63, t: 2.72, d: 0.66, type: "triangle", vol: 0.32, attack: 0.035 },
+      { f: 587.33, t: 3.44, d: 0.48, type: "sine", vol: 0.32, attack: 0.03 },
+      { f: 587.33, t: 3.96, d: 0.26, type: "sine", vol: 0.28, attack: 0.025 },
+      { f: 493.88, t: 4.26, d: 0.68, type: "sine", vol: 0.32, attack: 0.035 },
+      { f: 523.25, t: 5.0, d: 0.48, type: "sine", vol: 0.34, attack: 0.03 },
+      { f: 523.25, t: 5.52, d: 0.26, type: "sine", vol: 0.28, attack: 0.025 },
+      { f: 392.0, t: 5.82, d: 0.72, type: "triangle", vol: 0.34, attack: 0.04 },
     ],
   },
 };

@@ -14,8 +14,8 @@ from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Catty Messenger"
 APP_PUBLISHER = "Simbi4ot"
-INSTALLER_VERSION = "2.6.2"
-INSTALLER_BUILD = "14.12.2026"
+INSTALLER_VERSION = "2.6.3"
+INSTALLER_BUILD = "16.12.2026"
 UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CattyMessenger"
 INSTALL_META_FILE = "install_meta.json"
 

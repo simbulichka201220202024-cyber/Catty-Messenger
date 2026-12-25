@@ -1721,6 +1721,16 @@ function _syncRingtonePlayButtons(activeInfo) {
 }
 window.onCattyToneStateChange = _syncRingtonePlayButtons;
 
+let _ringtoneCategory = 'classic';
+function switchRingtoneCategory(cat) {
+  _ringtoneCategory = cat === 'holiday' ? 'holiday' : 'classic';
+  document.querySelectorAll('.v27-tone-cat-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.cat === _ringtoneCategory);
+  });
+  renderSettingsRingtones();
+}
+window.switchRingtoneCategory = switchRingtoneCategory;
+
 async function renderSettingsRingtones() {
   const renderKind = async (kind, gridId, bank, rawPreset, customNameId) => {
     const grid = $(gridId);
@@ -1728,6 +1738,8 @@ async function renderSettingsRingtones() {
     const currentPreset = (rawPreset === 'custom' || bank[rawPreset]) ? rawPreset : 'classic';
     grid.innerHTML = '';
     for (const [key, item] of Object.entries(bank)) {
+      const itemCat = item.category === 'holiday' ? 'holiday' : 'classic';
+      if (itemCat !== _ringtoneCategory) continue;
       const card = document.createElement('div');
       card.className = 'ringtone-card' + (currentPreset === key ? ' active' : '');
       card.onclick = () => selectRingtonePreset(kind, key);

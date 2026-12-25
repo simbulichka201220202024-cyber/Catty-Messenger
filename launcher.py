@@ -12,11 +12,16 @@ import sys
 import tempfile
 import threading
 import time
-import tkinter as tk
+try:
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+except ImportError:
+    tk = None  # type: ignore[assignment]
+    messagebox = None  # type: ignore[assignment]
+    ttk = None  # type: ignore[assignment]
 import urllib.parse
 import webbrowser
 import zipfile
-from tkinter import messagebox, ttk
 from typing import Any
 
 import uvicorn
@@ -78,7 +83,7 @@ def _get_splash_logo_data_uri() -> str:
     return ""
 
 
-def _build_host_splash_html(palette: dict[str, str], version: str = "2.6.3") -> str:
+def _build_host_splash_html(palette: dict[str, str], version: str = "2.7.0") -> str:
     import html as _html
 
     bg = _html.escape(palette.get("bg_canvas", "#0b1120"))
@@ -90,7 +95,7 @@ def _build_host_splash_html(palette: dict[str, str], version: str = "2.6.3") -> 
     ver = _html.escape(version)
     logo_uri = _get_splash_logo_data_uri()
     logo_html = (
-        f'<img src="{logo_uri}" alt="Catty" style="width:100%;height:100%;object-fit:cover;display:block">'
+        f'<img src="{logo_uri}" alt="Catty" decoding="sync" style="width:100%;height:100%;object-fit:cover;display:block">'
         if logo_uri
         else '<span style="font-size:40px;line-height:1">🐱</span>'
     )
@@ -101,18 +106,18 @@ def _build_host_splash_html(palette: dict[str, str], version: str = "2.6.3") -> 
 <title>Catty (Хост)</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}}
-html,body{{height:100vh;overflow:hidden;background:{bg};color:{tp};display:flex;align-items:center;justify-content:center}}
+html,body{{height:100vh;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,{accent}26,transparent 60%),radial-gradient(circle at 50% 85%,rgba(148,163,184,.06),transparent 50%),{bg};color:{tp};display:flex;align-items:center;justify-content:center}}
 .wrap{{display:flex;flex-direction:column;align-items:center;gap:14px;padding:34px 40px 30px;border-radius:26px;background:{surface};border:1px solid {border};box-shadow:0 24px 64px rgba(0,0,0,.45),0 0 42px {accent}26;min-width:min(320px,88vw);text-align:center}}
 .shell{{position:relative;width:96px;height:96px;display:flex;align-items:center;justify-content:center}}
-.orbit{{position:absolute;inset:-6px;border-radius:30px;border:2px solid transparent;border-top-color:{accent};border-right-color:{accent}55;animation:spin 1.3s linear infinite}}
+.orbit{{position:absolute;inset:-6px;border-radius:30px;border:2px solid transparent;border-top-color:{accent};border-right-color:{accent}55;animation:spin 1.4s linear infinite;will-change:transform}}
 .icon{{width:88px;height:88px;border-radius:24px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1);background:{bg};display:flex;align-items:center;justify-content:center}}
 .title{{font-size:21px;font-weight:800;letter-spacing:-.35px}}
-.bar{{width:184px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative;margin-top:2px}}
-.bar::after{{content:"";position:absolute;top:0;bottom:0;left:-45%;width:45%;border-radius:999px;background:{accent};animation:slide 1.1s ease-in-out infinite}}
+.bar{{width:184px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative;margin-top:2px;contain:strict}}
+.bar::after{{content:"";position:absolute;top:0;bottom:0;left:0;width:45%;border-radius:999px;background:{accent};animation:slide 1.15s ease-in-out infinite;will-change:transform}}
 .status{{font-size:12.5px;color:{tm};font-weight:600;min-height:18px}}
 .footer{{font-size:11px;color:{tm};opacity:.8;font-weight:600;margin-top:2px}}
 @keyframes spin{{0%{{transform:rotate(0deg)}}100%{{transform:rotate(360deg)}}}}
-@keyframes slide{{0%{{left:-45%}}100%{{left:105%}}}}
+@keyframes slide{{0%{{transform:translateX(-100%)}}100%{{transform:translateX(230%)}}}}
 </style>
 </head>
 <body>
@@ -727,9 +732,11 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
             pass
 
     prefs = config._load_launcher_prefs()
+    host_theme_cfg = config._sanitize_host_theme(prefs.get("host_theme"))
     host_theme_pal = config._resolve_splash_palette(
-        str((prefs.get("host_theme") or {}).get("theme") or "midnight"),
-        str((prefs.get("host_theme") or {}).get("accent") or ""),
+        host_theme_cfg["theme"],
+        host_theme_cfg["accent"],
+        overrides=host_theme_cfg,
     )
     if host_port is not None and config._is_valid_port_num(host_port):
         https_port = int(host_port)
@@ -1015,6 +1022,8 @@ def start_host(root, auto_launched: bool = False, host_port: int | None = None):
 
     def _init_secondary_host_ui(*_args):
         if use_inline_splash and _host_window is not None and hasattr(_host_window, "load_url"):
+            # Даём WebView2 отрисовать первый кадр встроенного сплэша с темой и иконкой до навигации
+            time.sleep(0.16)
             try:
                 _host_window.load_url(host_url)
             except Exception as exc:
@@ -2164,6 +2173,182 @@ def _is_shift_held_windows() -> bool:
         return False
 
 
+def _probe_server_online(host: str, port: int, timeout: float = 1.2) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def run_headless_server(argv: list[str] | None = None):
+    """Запуск Catty Messenger в режиме выделенного VPS-сервера (--server, Beta)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="catty --server", add_help=True)
+    parser.add_argument("--server", action="store_true", help="Headless VPS server mode")
+    parser.add_argument("--host", default=os.environ.get("CATTY_HOST", "0.0.0.0"), help="Bind host (default 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("CATTY_PORT", str(config.DEFAULT_HTTPS_PORT))), help="HTTPS port (default 8001)")
+    args, _ = parser.parse_known_args(argv if argv is not None else sys.argv[1:])
+
+    https_port = args.port if config._is_valid_port_num(args.port) else config.DEFAULT_HTTPS_PORT
+    config.runtime_state["https_port"] = https_port
+    config.runtime_state["http_port"] = 0
+
+    ok = security.generate_ssl_certs()
+    cert_path = os.path.join(db.APP_DATA, "cert.pem")
+    fullchain_path = os.path.join(db.APP_DATA, "fullchain.pem")
+    ssl_cert_path = fullchain_path if os.path.isfile(fullchain_path) else cert_path
+    key_path = os.path.join(db.APP_DATA, "key.pem")
+    if not ok or not (os.path.exists(ssl_cert_path) and os.path.exists(key_path)):
+        print("[Catty VPS] ERROR: не удалось создать SSL-сертификаты.", flush=True)
+        sys.exit(1)
+
+    import main as main_mod
+    net_info = config.get_network_candidates()
+    print(f"========================================================", flush=True)
+    print(f" Catty Messenger v{config.APP_VERSION} — Headless VPS Server (Beta)", flush=True)
+    print(f" Listen: https://{args.host}:{https_port}", flush=True)
+    if net_info.get("radmin"):
+        print(f" Radmin VPN IP: {net_info['radmin']}:{https_port}", flush=True)
+    if net_info.get("lan"):
+        print(f" LAN IP:        {net_info['lan']}:{https_port}", flush=True)
+    print(f" Data dir:      {db.APP_DATA}", flush=True)
+    print(f"========================================================", flush=True)
+
+    uvicorn.run(
+        main_mod.app,
+        host=args.host,
+        port=https_port,
+        ssl_keyfile=key_path,
+        ssl_certfile=ssl_cert_path,
+        log_level="info",
+        ws_max_size=16 * 1024 * 1024,
+    )
+
+
+def _open_saved_servers_dialog(root, remember_choice: bool = False):
+    win = tk.Toplevel(root)
+    win.title("🖥️ Мои серверы (VPS / Radmin)")
+    win.configure(bg="#0b1120")
+    win.geometry("460x440")
+    win.resizable(False, False)
+    win.transient(root)
+    win.grab_set()
+
+    tk.Label(win, text="🖥️ Мои серверы", font=("Segoe UI", 14, "bold"), bg="#0b1120", fg="#f1f5f9").pack(pady=(12, 2))
+    tk.Label(
+        win,
+        text="Сохраняйте свой VPS (Beta) или ПК друга (Radmin VPN) для входа в 1 клик.",
+        font=("Segoe UI", 9),
+        bg="#0b1120",
+        fg="#94a3b8",
+    ).pack(pady=(0, 8))
+
+    form = tk.Frame(win, bg="#131c2e", highlightbackground="#23304c", highlightthickness=1)
+    form.pack(fill="x", padx=18, pady=(0, 8))
+
+    name_var = tk.StringVar()
+    host_var = tk.StringVar()
+    port_var = tk.StringVar(value=str(config.DEFAULT_HTTPS_PORT))
+
+    r1 = tk.Frame(form, bg="#131c2e")
+    r1.pack(fill="x", padx=10, pady=(8, 4))
+    tk.Label(r1, text="Имя:", width=6, anchor="w", font=("Segoe UI", 9), bg="#131c2e", fg="#cbd5e1").pack(side="left")
+    tk.Entry(r1, textvariable=name_var, font=("Segoe UI", 9), bg="#1a253b", fg="#f1f5f9", insertbackground="#f1f5f9", relief="flat").pack(side="left", fill="x", expand=True, ipady=3)
+
+    r2 = tk.Frame(form, bg="#131c2e")
+    r2.pack(fill="x", padx=10, pady=(0, 8))
+    tk.Label(r2, text="Адрес:", width=6, anchor="w", font=("Segoe UI", 9), bg="#131c2e", fg="#cbd5e1").pack(side="left")
+    tk.Entry(r2, textvariable=host_var, font=("Consolas", 9), bg="#1a253b", fg="#f1f5f9", insertbackground="#f1f5f9", relief="flat").pack(side="left", fill="x", expand=True, ipady=3)
+    tk.Label(r2, text="Порт:", font=("Segoe UI", 9), bg="#131c2e", fg="#cbd5e1").pack(side="left", padx=(8, 3))
+    tk.Entry(r2, textvariable=port_var, width=6, font=("Consolas", 9), bg="#1a253b", fg="#f1f5f9", insertbackground="#f1f5f9", relief="flat").pack(side="left", ipady=3)
+
+    list_frame = tk.Frame(win, bg="#0b1120")
+    list_frame.pack(fill="both", expand=True, padx=18, pady=(2, 8))
+
+    status_labels: dict[int, tk.Label] = {}
+
+    def _refresh_list():
+        for w in list_frame.winfo_children():
+            w.destroy()
+        status_labels.clear()
+        prefs = config._load_launcher_prefs()
+        servers = prefs.get("saved_servers") or []
+        if not servers:
+            tk.Label(list_frame, text="Пока пусто — добавьте первый сервер выше.", font=("Segoe UI", 9), bg="#0b1120", fg="#64748b").pack(pady=18)
+            return
+        for idx, srv in enumerate(servers):
+            row = tk.Frame(list_frame, bg="#131c2e", highlightbackground="#23304c", highlightthickness=1)
+            row.pack(fill="x", pady=3)
+            st_lbl = tk.Label(row, text="🟡", font=("Segoe UI", 10), bg="#131c2e", fg="#facc15")
+            st_lbl.pack(side="left", padx=(8, 4), pady=6)
+            status_labels[idx] = st_lbl
+            tk.Label(
+                row,
+                text=f"{srv['name']}  ({srv['host']}:{srv['port']})",
+                font=("Segoe UI", 9, "bold"),
+                bg="#131c2e",
+                fg="#f1f5f9",
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True, padx=4)
+
+            def _connect_srv(s=srv):
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+                start_client(root, remember_choice=remember_choice, preset_ip=f"{s['host']}:{s['port']}")
+
+            def _del_srv(i=idx):
+                p = config._load_launcher_prefs()
+                cur = list(p.get("saved_servers") or [])
+                if 0 <= i < len(cur):
+                    cur.pop(i)
+                    p["saved_servers"] = cur
+                    config._save_launcher_prefs(p)
+                _refresh_list()
+
+            tk.Button(row, text="Войти", command=_connect_srv, bg="#2563eb", fg="white", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2").pack(side="right", padx=(2, 6), pady=4)
+            tk.Button(row, text="✕", command=_del_srv, bg="#1a253b", fg="#f87171", font=("Segoe UI", 8, "bold"), relief="flat", padx=6, pady=3, cursor="hand2").pack(side="right", padx=2, pady=4)
+
+        def _probe_worker(snapshot):
+            for i, s in enumerate(snapshot):
+                online = _probe_server_online(s["host"], s["port"])
+                def _apply(idx_i=i, is_on=online):
+                    lbl = status_labels.get(idx_i)
+                    if lbl is not None and lbl.winfo_exists():
+                        lbl.config(text="🟢" if is_on else "🔴", fg="#22c55e" if is_on else "#ef4444")
+                try:
+                    win.after(0, _apply)
+                except Exception:
+                    break
+
+        threading.Thread(target=_probe_worker, args=(list(servers),), daemon=True).start()
+
+    def _add_server():
+        raw_h = (host_var.get() or "").strip()
+        h, parsed_p = config._split_host_and_port(raw_h)
+        if not config._is_valid_host_target(h):
+            messagebox.showwarning("Адрес сервера", "Введите корректный IP или домен.", parent=win)
+            return
+        raw_p = (port_var.get() or "").strip()
+        p_val = int(raw_p) if config._is_valid_port_num(raw_p) else (parsed_p or config.DEFAULT_HTTPS_PORT)
+        nm = (name_var.get() or "").strip()[:36] or h
+        prefs = config._load_launcher_prefs()
+        servers = list(prefs.get("saved_servers") or [])
+        servers.insert(0, {"name": nm, "host": h, "port": p_val})
+        prefs["saved_servers"] = servers[:20]
+        config._save_launcher_prefs(prefs)
+        name_var.set("")
+        host_var.set("")
+        port_var.set(str(config.DEFAULT_HTTPS_PORT))
+        _refresh_list()
+
+    tk.Button(form, text="➕ Добавить сервер", command=_add_server, bg="#16a34a", fg="white", font=("Segoe UI", 9, "bold"), relief="flat", pady=4, cursor="hand2").pack(fill="x", padx=10, pady=(0, 8))
+    _refresh_list()
+
+
 def run_launcher():
     if sys.platform.startswith("win"):
         import warnings
@@ -2172,9 +2357,17 @@ def run_launcher():
         if policy_cls is not None:
             asyncio.set_event_loop_policy(policy_cls())
 
+    if "--server" in sys.argv[1:]:
+        run_headless_server(sys.argv[1:])
+        sys.exit(0)
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--uninstall":
         _run_installed_uninstaller(sys.argv[2] if len(sys.argv) >= 3 else "")
         sys.exit(0)
+
+    if tk is None:
+        print("GUI (tkinter) недоступен в этой среде. Для VPS-сервера запустите: python main.py --server", flush=True)
+        sys.exit(1)
 
     force_choose_mode = "--choose-mode" in sys.argv[1:] or _is_shift_held_windows()
     l_prefs = config._load_launcher_prefs()
@@ -2201,7 +2394,7 @@ def run_launcher():
 
     root = tk.Tk()
     root.withdraw()
-    root.title(f"Catty Messenger v{config.APP_VERSION}")
+    root.title(f"Catty Messenger v{config.APP_VERSION} (Pre-release)")
     root.configure(bg="#0b1120")
 
     try:
@@ -2210,22 +2403,28 @@ def run_launcher():
     except Exception as exc:
         log.warning("Иконка окна не загружена: %s", exc)
 
-    root.geometry("485x485")
     root.resizable(False, False)
 
-    tk.Label(root, text="🐱 Catty Messenger", font=("Segoe UI", 18, "bold"), bg="#0b1120", fg="#f1f5f9").pack(pady=(16, 2))
-    tk.Label(root, text=f"Версия v{config.APP_VERSION} ({config.APP_BUILD}) · от Simbi4ot", font=("Segoe UI", 9), bg="#0b1120", fg="#94a3b8").pack(pady=(0, 10))
+    tk.Label(root, text="🐱 Catty Messenger", font=("Segoe UI", 18, "bold"), bg="#0b1120", fg="#f1f5f9").pack(pady=(18, 2))
+    tk.Label(root, text=f"Версия v{config.APP_VERSION} Beta ({config.APP_BUILD}) · от Simbi4ot", font=("Segoe UI", 9), bg="#0b1120", fg="#94a3b8").pack(pady=(0, 12))
+
+    net_info = config.get_network_candidates()
+    net_lines = []
+    if net_info.get("radmin"):
+        net_lines.append(f"🟢 Radmin VPN: {net_info['radmin']}")
+    else:
+        net_lines.append("⚠️ Radmin VPN (26.x.x.x) не найден")
 
     card = tk.Frame(root, bg="#131c2e", highlightbackground="#23304c", highlightthickness=1)
-    card.pack(fill="x", padx=24, pady=(0, 12))
+    card.pack(fill="x", padx=28, pady=(0, 14))
     tk.Label(
         card,
-        text="⚠️ Рекомендуется Radmin VPN (IP 26.x.x.x) на обоих ПК!\n\n1. Хост нажимает «Создать чат» (порт 8001 по умолчанию).\n2. Клиент выбирает «Подключиться по IP» (порт найдётся сам).",
+        text="По умолчанию используется Radmin VPN (26.x.x.x).\nТакже поддерживается выделенный VPS-сервер (--server, Beta).\n" + "\n".join(net_lines),
         justify="center",
         font=("Segoe UI", 9),
         bg="#131c2e",
         fg="#cbd5e1",
-    ).pack(padx=14, pady=10)
+    ).pack(padx=14, pady=11)
 
     remember_var = tk.BooleanVar(value=False)
     host_custom_port_var = tk.BooleanVar(value=bool(l_prefs.get("host_port_saved")))
@@ -2261,31 +2460,51 @@ def run_launcher():
     def _on_client_click():
         start_client(root, remember_choice=bool(remember_var.get()))
 
-    tk.Button(
-        root,
+    def _on_servers_click():
+        _open_saved_servers_dialog(root, remember_choice=bool(remember_var.get()))
+
+    btn_box = tk.Frame(root, bg="#0b1120")
+    btn_box.pack(fill="x", padx=28)
+
+    host_btn = tk.Button(
+        btn_box,
         text="🟢 Создать чат (Я Хост)",
         command=_on_host_click,
-        width=32,
         bg="#16a34a",
         fg="white",
         activebackground="#15803d",
         activeforeground="white",
         font=("Segoe UI", 11, "bold"),
         relief="flat",
-        pady=8,
+        pady=10,
         cursor="hand2",
-    ).pack(pady=4)
+    )
+    host_btn.pack(fill="x", pady=(0, 4))
 
-    host_port_panel = tk.Frame(root, bg="#131c2e", highlightbackground="#23304c", highlightthickness=1)
+    host_port_panel = tk.Frame(btn_box, bg="#131c2e", highlightbackground="#23304c", highlightthickness=1)
+
+    def _fit_launcher_window():
+        root.update_idletasks()
+        w = 468
+        h = max(448, root.winfo_reqheight() + 6)
+        try:
+            sw = root.winfo_screenwidth()
+            sh = root.winfo_screenheight()
+            x = max(0, (sw - w) // 2)
+            y = max(0, (sh - h) // 2 - 20)
+            root.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            root.geometry(f"{w}x{h}")
 
     def _toggle_host_port_ui():
         if host_custom_port_var.get():
-            host_port_panel.pack(fill="x", padx=44, pady=(2, 6), before=client_btn)
+            host_port_panel.pack(fill="x", pady=(2, 8), before=client_btn)
         else:
             host_port_panel.pack_forget()
+        _fit_launcher_window()
 
     tk.Checkbutton(
-        root,
+        btn_box,
         text="Ручной порт Хоста (Бета) — по умолчанию 8001",
         variable=host_custom_port_var,
         command=_toggle_host_port_ui,
@@ -2295,9 +2514,9 @@ def run_launcher():
         activebackground="#0b1120",
         activeforeground="#ffffff",
         selectcolor="#1a253b",
-    ).pack(pady=(2, 2))
+    ).pack(pady=(2, 4))
 
-    tk.Label(host_port_panel, text="Порт:", font=("Segoe UI", 9), bg="#131c2e", fg="#cbd5e1").pack(side="left", padx=(10, 4), pady=5)
+    tk.Label(host_port_panel, text="Порт:", font=("Segoe UI", 9), bg="#131c2e", fg="#cbd5e1").pack(side="left", padx=(10, 4), pady=6)
     tk.Entry(
         host_port_panel,
         textvariable=host_port_var,
@@ -2307,7 +2526,7 @@ def run_launcher():
         fg="#f1f5f9",
         insertbackground="#f1f5f9",
         relief="flat",
-    ).pack(side="left", padx=(0, 8), pady=5, ipady=2)
+    ).pack(side="left", padx=(0, 8), pady=6, ipady=2)
     tk.Checkbutton(
         host_port_panel,
         text="Сохранить как постоянный",
@@ -2318,26 +2537,42 @@ def run_launcher():
         activebackground="#131c2e",
         activeforeground="#ffffff",
         selectcolor="#1a253b",
-    ).pack(side="left", pady=5)
+    ).pack(side="left", pady=6)
 
     client_btn = tk.Button(
-        root,
+        btn_box,
         text="🔵 Подключиться по IP (Я Клиент)",
         command=_on_client_click,
-        width=32,
         bg="#2563eb",
         fg="white",
         activebackground="#1d4ed8",
         activeforeground="white",
         font=("Segoe UI", 11, "bold"),
         relief="flat",
-        pady=8,
+        pady=10,
         cursor="hand2",
     )
-    client_btn.pack(pady=6)
+    client_btn.pack(fill="x", pady=(4, 8))
+
+    servers_btn = tk.Button(
+        btn_box,
+        text="🖥️ Мои серверы (VPS)",
+        command=_on_servers_click,
+        bg="#1e293b",
+        fg="#f1f5f9",
+        highlightbackground="#334155",
+        highlightthickness=1,
+        activebackground="#334155",
+        activeforeground="white",
+        font=("Segoe UI", 11, "bold"),
+        relief="flat",
+        pady=9,
+        cursor="hand2",
+    )
+    servers_btn.pack(fill="x", pady=(0, 6))
 
     if host_custom_port_var.get():
-        host_port_panel.pack(fill="x", padx=44, pady=(2, 6), before=client_btn)
+        host_port_panel.pack(fill="x", pady=(2, 8), before=client_btn)
 
     tk.Checkbutton(
         root,
@@ -2349,14 +2584,14 @@ def run_launcher():
         activebackground="#0b1120",
         activeforeground="#ffffff",
         selectcolor="#1a253b",
-    ).pack(pady=(8, 2))
+    ).pack(pady=(10, 3))
     tk.Label(
         root,
         text="Подсказка: зажмите Shift при запуске, чтобы вернуться в это меню",
         font=("Segoe UI", 8),
         bg="#0b1120",
         fg="#64748b",
-    ).pack(pady=(0, 10))
-    root.update_idletasks()
+    ).pack(pady=(0, 16))
+    _fit_launcher_window()
     root.deiconify()
     root.mainloop()

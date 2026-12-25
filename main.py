@@ -67,7 +67,7 @@ async def ip_ban_and_security_middleware(request: Request, call_next):
             return resp_ban
     response = await call_next(request)
     path_lower = request.url.path.lower()
-    if path_lower.startswith("/static/") and path_lower.endswith((".js", ".css", ".wasm", ".png", ".webp")):
+    if path_lower.startswith("/static/") and path_lower.endswith((".js", ".css", ".wasm", ".png", ".webp", ".ttf", ".woff2")):
         if "v" in request.query_params:
             response.headers["Cache-Control"] = "private, max-age=86400"
         else:
@@ -80,6 +80,8 @@ async def ip_ban_and_security_middleware(request: Request, call_next):
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("font/ttf", ".ttf")
+mimetypes.add_type("font/woff2", ".woff2")
 
 static_dir = config.resource_path("static")
 if os.path.isdir(static_dir):

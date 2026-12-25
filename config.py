@@ -21,8 +21,8 @@ from pydantic import BaseModel
 
 import db
 
-APP_VERSION = "2.6.3"
-APP_BUILD = "17.12.2026"
+APP_VERSION = "2.7.0"
+APP_BUILD = "25.12.2026"
 PROTOCOL_VERSION = 2
 MIN_COMPAT_VERSION = "2.0.0"
 DEFAULT_HTTPS_PORT = 8001
@@ -159,6 +159,78 @@ _SPLASH_THEME_PALETTES: dict[str, dict[str, str]] = {
         "text_muted": "#8da4be",
         "accent": "#0ea5e9",
     },
+    "cyberpunk": {
+        "bg_canvas": "#090414",
+        "bg_surface": "#1c0d33",
+        "border": "#4a1d6f",
+        "text_primary": "#fdf2f8",
+        "text_muted": "#a78bfa",
+        "accent": "#ec4899",
+    },
+    "emerald_craft": {
+        "bg_canvas": "#0d1410",
+        "bg_surface": "#1c2b21",
+        "border": "#2a4433",
+        "text_primary": "#ecfdf5",
+        "text_muted": "#86efac",
+        "accent": "#22c55e",
+    },
+    "lavender_sunset": {
+        "bg_canvas": "#141022",
+        "bg_surface": "#282040",
+        "border": "#3f3266",
+        "text_primary": "#f5f3ff",
+        "text_muted": "#a5b4fc",
+        "accent": "#a78bfa",
+    },
+    "pure_amoled": {
+        "bg_canvas": "#000000",
+        "bg_surface": "#101014",
+        "border": "#24242d",
+        "text_primary": "#ffffff",
+        "text_muted": "#8b8b96",
+        "accent": "#60a5fa",
+    },
+    "new_year_frost": {
+        "bg_canvas": "#081421",
+        "bg_surface": "#122c46",
+        "border": "#254e75",
+        "text_primary": "#f0f9ff",
+        "text_muted": "#7dd3fc",
+        "accent": "#38bdf8",
+    },
+    "cozy_fireplace": {
+        "bg_canvas": "#160a06",
+        "bg_surface": "#2c150c",
+        "border": "#522818",
+        "text_primary": "#fff7ed",
+        "text_muted": "#fdba74",
+        "accent": "#f97316",
+    },
+    "gold_silver": {
+        "bg_canvas": "#111216",
+        "bg_surface": "#22252f",
+        "border": "#3a3f4f",
+        "text_primary": "#f8fafc",
+        "text_muted": "#cbd5e1",
+        "accent": "#eab308",
+    },
+    "red_green_tree": {
+        "bg_canvas": "#071610",
+        "bg_surface": "#153226",
+        "border": "#22503c",
+        "text_primary": "#f0fdf4",
+        "text_muted": "#86efac",
+        "accent": "#ef4444",
+    },
+    "garland_rgb": {
+        "bg_canvas": "#090b12",
+        "bg_surface": "#161b28",
+        "border": "#2c354d",
+        "text_primary": "#f8fafc",
+        "text_muted": "#94a3b8",
+        "accent": "#818cf8",
+    },
 }
 
 _LAUNCHER_PREFS_PATH = os.path.join(db.APP_DATA, "launcher_prefs.json")
@@ -263,6 +335,13 @@ class HostPopupIn(BaseModel):
 class HostThemeIn(BaseModel):
     theme: str = "midnight"
     accent: str = ""
+    user: str = ""
+    custom_enabled: bool = False
+    bg_canvas: str = ""
+    bg_surface: str = ""
+    text_primary: str = ""
+    font_family: str = ""
+    font_scope: str = ""
 
 
 class HostCallWindowIn(BaseModel):
@@ -280,10 +359,53 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), relative_path)
 
 
-def _resolve_splash_palette(theme_name: str = "midnight", accent: str = "") -> dict[str, str]:
+def _sanitize_host_theme(raw: Any) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    t_name = str(src.get("theme") or "midnight")
+    if t_name not in _SPLASH_THEME_PALETTES:
+        t_name = "midnight"
+    acc = str(src.get("accent") or "").strip()
+    if not _HEX_COLOR_RE.match(acc):
+        acc = ""
+    user = str(src.get("user") or "").strip()[:64]
+    custom_enabled = bool(src.get("custom_enabled"))
+    bg_canvas = str(src.get("bg_canvas") or "").strip()
+    if not _HEX_COLOR_RE.match(bg_canvas):
+        bg_canvas = ""
+    bg_surface = str(src.get("bg_surface") or "").strip()
+    if not _HEX_COLOR_RE.match(bg_surface):
+        bg_surface = ""
+    text_primary = str(src.get("text_primary") or "").strip()
+    if not _HEX_COLOR_RE.match(text_primary):
+        text_primary = ""
+    font_family = str(src.get("font_family") or "").strip()
+    if font_family == "pixel_classic":
+        font_family = "pixel_soft"
+    if font_family not in ("", "default", "pixel_soft", "mono"):
+        font_family = "default"
+    font_scope = "headers" if str(src.get("font_scope") or "").strip() == "headers" else "all"
+    return {
+        "theme": t_name,
+        "accent": acc,
+        "user": user,
+        "custom_enabled": custom_enabled,
+        "bg_canvas": bg_canvas,
+        "bg_surface": bg_surface,
+        "text_primary": text_primary,
+        "font_family": font_family,
+        "font_scope": font_scope,
+    }
+
+
+def _resolve_splash_palette(theme_name: str = "midnight", accent: str = "", overrides: dict[str, Any] | None = None) -> dict[str, str]:
     pal = dict(_SPLASH_THEME_PALETTES.get(theme_name, _SPLASH_THEME_PALETTES["midnight"]))
     if accent and _HEX_COLOR_RE.match(accent):
         pal["accent"] = accent
+    if isinstance(overrides, dict) and overrides.get("custom_enabled"):
+        for key in ("bg_canvas", "bg_surface", "text_primary"):
+            val = str(overrides.get(key) or "").strip()
+            if val and _HEX_COLOR_RE.match(val):
+                pal[key] = val
     return pal
 
 
@@ -465,6 +587,25 @@ def get_radmin_ip() -> str:
         s.close()
 
 
+def get_network_candidates() -> dict[str, str]:
+    radmin = ""
+    lan = ""
+    try:
+        for addr in socket.getaddrinfo(socket.gethostname(), None):
+            raw_ip = str(addr[4][0])
+            try:
+                ip_obj = ipaddress.IPv4Address(raw_ip)
+            except ValueError:
+                continue
+            if raw_ip.startswith("26.") and not radmin:
+                radmin = raw_ip
+            elif ip_obj.is_private and not raw_ip.startswith("127.") and not lan:
+                lan = raw_ip
+    except OSError as exc:
+        log.debug("Network candidates lookup failed: %s", exc)
+    return {"radmin": radmin, "lan": lan}
+
+
 def _is_valid_port_num(port: Any) -> bool:
     try:
         p = int(port)
@@ -507,11 +648,13 @@ def _load_launcher_prefs() -> dict[str, Any]:
         "remember_mode": "",
         "last_ip": "",
         "ip_history": [],
+        "saved_servers": [],
         "host_port": DEFAULT_HTTPS_PORT,
         "host_port_saved": False,
         "client_port": None,
         "client_port_saved": False,
-        "host_theme": {"theme": "midnight", "accent": ""},
+        "host_theme": _sanitize_host_theme({}),
+        "host_themes_by_user": {},
     }
     try:
         if os.path.isfile(_LAUNCHER_PREFS_PATH):
@@ -526,6 +669,23 @@ def _load_launcher_prefs() -> dict[str, Any]:
                         hist.append(raw_item)
                     if len(hist) >= 10:
                         break
+                saved_servers = []
+                for srv in (data.get("saved_servers") or []):
+                    if not isinstance(srv, dict):
+                        continue
+                    s_name = str(srv.get("name") or "").strip()[:36]
+                    s_host = str(srv.get("host") or "").strip()
+                    s_host, parsed_port = _split_host_and_port(s_host)
+                    raw_port = srv.get("port") if srv.get("port") is not None else parsed_port
+                    s_port = int(raw_port) if _is_valid_port_num(raw_port) else DEFAULT_HTTPS_PORT
+                    if s_host and _is_valid_host_target(s_host):
+                        saved_servers.append({
+                            "name": s_name or s_host,
+                            "host": s_host,
+                            "port": s_port,
+                        })
+                    if len(saved_servers) >= 20:
+                        break
                 last_ip = str(data.get("last_ip") or "").strip()
                 lh, _ = _split_host_and_port(last_ip)
                 if not _is_valid_host_target(lh):
@@ -539,22 +699,26 @@ def _load_launcher_prefs() -> dict[str, Any]:
                 client_port_saved = bool(data.get("client_port_saved"))
                 raw_cp = data.get("client_port")
                 client_port = int(raw_cp) if (client_port_saved and _is_valid_port_num(raw_cp)) else None
-                raw_ht = data.get("host_theme") if isinstance(data.get("host_theme"), dict) else {}
-                ht_name = str(raw_ht.get("theme") or "midnight")
-                if ht_name not in _SPLASH_THEME_PALETTES:
-                    ht_name = "midnight"
-                ht_acc = str(raw_ht.get("accent") or "").strip()
-                if not _HEX_COLOR_RE.match(ht_acc):
-                    ht_acc = ""
+                ht = _sanitize_host_theme(data.get("host_theme"))
+                raw_by_user = data.get("host_themes_by_user") if isinstance(data.get("host_themes_by_user"), dict) else {}
+                by_user: dict[str, dict[str, Any]] = {}
+                for k, v in list(raw_by_user.items())[:20]:
+                    uk = str(k or "").strip()[:64]
+                    if uk and isinstance(v, dict):
+                        entry = _sanitize_host_theme(v)
+                        entry["user"] = uk
+                        by_user[uk] = entry
                 return {
                     "remember_mode": rm,
                     "last_ip": last_ip,
                     "ip_history": hist,
+                    "saved_servers": saved_servers,
                     "host_port": host_port,
                     "host_port_saved": host_port_saved,
                     "client_port": client_port,
                     "client_port_saved": client_port_saved,
-                    "host_theme": {"theme": ht_name, "accent": ht_acc},
+                    "host_theme": ht,
+                    "host_themes_by_user": by_user,
                 }
     except (OSError, ValueError, TypeError) as exc:
         log.warning("Не удалось прочитать launcher_prefs.json: %s", exc)

@@ -1,0 +1,886 @@
+/* Catty Messenger v2.7.0 — Темы, Конструктор, Шрифты, Праздники, Снег, Камин и Бета-поддержка */
+
+@font-face {
+  font-family: "CattyPixelSoft";
+  src: url("/static/fonts/Monocraft.ttf") format("truetype");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CattyPixelSoft";
+  src: url("/static/fonts/Monocraft-Bold.ttf") format("truetype");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CattyMono";
+  src: url("/static/fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CattyMono";
+  src: url("/static/fonts/JetBrainsMono-Bold.ttf") format("truetype");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --catty-bubble-radius: 18px;
+  --catty-bubble-opacity: 1;
+  --catty-glass-blur: 14px;
+  --catty-wp-blur: 0px;
+  --catty-wp-scale: 1;
+  --catty-bubble-me-bg: var(--bubble-me);
+  --catty-bubble-peer-bg: var(--bubble-peer);
+  --catty-glow-shadow: none;
+  --catty-custom-bg: none;
+}
+
+/* Применение пользовательских настроек пузырей / обоев / стекла */
+#msgs-bg-layer {
+  filter: blur(var(--catty-wp-blur));
+  transform: scale(var(--catty-wp-scale));
+  transform-origin: center;
+  transition: opacity 0.25s ease, filter 0.2s ease, transform 0.2s ease;
+}
+
+html.catty-has-custom-bg .chat-area {
+  background-image: var(--catty-custom-bg);
+  background-size: cover;
+  background-position: center;
+}
+
+.msg-wrapper.me .msg {
+  background: var(--catty-bubble-me-bg, var(--bubble-me));
+  border-radius: var(--catty-bubble-radius, 18px);
+  border-bottom-right-radius: clamp(4px, calc(var(--catty-bubble-radius, 18px) * 0.25), 10px);
+  opacity: var(--catty-bubble-opacity, 1);
+  box-shadow: var(--catty-glow-shadow, 0 4px 10px rgba(0, 0, 0, 0.2));
+}
+
+.msg-wrapper:not(.me) .msg {
+  background: var(--catty-bubble-peer-bg, var(--bubble-peer));
+  border-radius: var(--catty-bubble-radius, 18px);
+  border-bottom-left-radius: clamp(4px, calc(var(--catty-bubble-radius, 18px) * 0.25), 10px);
+  opacity: var(--catty-bubble-opacity, 1);
+}
+
+/* Виртуализация длинных чатов: браузер не перерисовывает сообщения вне экрана */
+.msg-wrapper {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 58px;
+}
+
+/* Minecraft Soft (Monocraft v4.2.1 — обычный для текста, Monocraft-Bold для имён/заголовков,
+   целые пиксели и без искажения строчных букв) */
+html[data-font="pixel_soft"][data-font-scope="all"] *:not(.msg-code):not(.profile-fp):not(code):not(pre):not(.catty-keep-mono),
+html[data-font="pixel_soft"][data-font-scope="all"] #msg-input:empty::before,
+html[data-font="pixel_soft"][data-font-scope="all"] *::placeholder {
+  font-family: "CattyPixelSoft", "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", monospace;
+  font-synthesis: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .msg,
+html[data-font="pixel_soft"][data-font-scope="all"] .msg .msg-text,
+html[data-font="pixel_soft"][data-font-scope="all"] .msg .msg-text-wrap {
+  font-size: max(16px, var(--chat-font-size, 16px));
+  line-height: 1.45;
+  font-weight: 400;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] #msg-input,
+html[data-font="pixel_soft"][data-font-scope="all"] #msg-input *:not(.catty-apple-emoji),
+html[data-font="pixel_soft"][data-font-scope="all"] #msg-input:empty::before {
+  font-family: "CattyPixelSoft", "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", monospace;
+  font-synthesis: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: max(16px, var(--chat-font-size, 16px));
+  line-height: 1.45;
+  font-weight: 400;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .contact-name,
+html[data-font="pixel_soft"][data-font-scope="all"] .chat-header-name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .contact-last-msg,
+html[data-font="pixel_soft"][data-font-scope="all"] .chat-header-status {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .chat-header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .hdr-compat-badge {
+  margin-left: 0;
+  padding: 2px 6px;
+  font-size: 10px;
+  line-height: 1.15;
+  vertical-align: middle;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .folder-tabs {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 3px;
+  padding: 4px 10px 8px;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .folder-tab {
+  font-size: 11px;
+  font-weight: 400;
+  padding: 4px 6px;
+  letter-spacing: 0;
+}
+
+html[data-font="pixel_soft"][data-font-scope="all"] .msg .time {
+  font-family: "CattyPixelSoft", monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-font="pixel_soft"][data-font-scope="headers"] .chat-header-name,
+html[data-font="pixel_soft"][data-font-scope="headers"] .msg-sender-label,
+html[data-font="pixel_soft"][data-font-scope="headers"] .contact-name,
+html[data-font="pixel_soft"][data-font-scope="headers"] .studio-box h3,
+html[data-font="pixel_soft"][data-font-scope="headers"] .settings-modal-hdr h3,
+html[data-font="pixel_soft"][data-font-scope="headers"] .settings-box h3 {
+  font-family: "CattyPixelSoft", "Segoe UI", "Segoe UI Emoji", monospace;
+  letter-spacing: 0.015em;
+}
+
+html[data-font="mono"][data-font-scope="all"] *:not(.catty-keep-emoji),
+html[data-font="mono"][data-font-scope="all"] #msg-input,
+html[data-font="mono"][data-font-scope="all"] #msg-input *:not(.catty-apple-emoji),
+html[data-font="mono"][data-font-scope="all"] #msg-input:empty::before,
+html[data-font="mono"][data-font-scope="all"] *::placeholder {
+  font-family: "CattyMono", Consolas, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", monospace;
+}
+
+html[data-font="mono"][data-font-scope="all"] .chat-header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+html[data-font="mono"][data-font-scope="all"] .hdr-compat-badge {
+  margin-left: 0;
+  padding: 2px 6px;
+  font-size: 10px;
+  line-height: 1.15;
+}
+
+html[data-font="mono"][data-font-scope="all"] .folder-tabs {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 3px;
+  padding: 4px 10px 8px;
+}
+
+html[data-font="mono"][data-font-scope="all"] .folder-tab {
+  font-size: 11px;
+  padding: 4px 6px;
+}
+
+html[data-font="mono"][data-font-scope="headers"] .chat-header-name,
+html[data-font="mono"][data-font-scope="headers"] .msg-sender-label,
+html[data-font="mono"][data-font-scope="headers"] .contact-name,
+html[data-font="mono"][data-font-scope="headers"] .studio-box h3,
+html[data-font="mono"][data-font-scope="headers"] .settings-modal-hdr h3,
+html[data-font="mono"][data-font-scope="headers"] .settings-box h3 {
+  font-family: "CattyMono", Consolas, "Segoe UI Emoji", monospace;
+}
+
+/* Живые анимированные фоны тем (Тёплый камин, New Year Frost, Золото и серебро, Подсветка/Гирлянда) */
+#catty-fireplace-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  filter: blur(26px) saturate(1.22);
+  transform: scale(1.12);
+  transition: opacity 0.6s ease;
+}
+
+#catty-garland-canvas {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  width: 100%;
+  height: 120px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.55s ease;
+}
+
+html[data-theme="cozy_fireplace"] #catty-fireplace-canvas {
+  opacity: 0.92;
+}
+
+html[data-theme="new_year_frost"] #catty-fireplace-canvas {
+  opacity: 0.88;
+  filter: blur(30px) saturate(1.28);
+}
+
+html[data-theme="gold_silver"] #catty-fireplace-canvas {
+  opacity: 0.86;
+  filter: blur(22px) saturate(1.12);
+}
+
+html[data-theme="garland_rgb"] #catty-fireplace-canvas {
+  opacity: 0.84;
+  filter: blur(32px) saturate(1.3);
+}
+
+html[data-theme="garland_rgb"] #catty-garland-canvas {
+  opacity: 0.95;
+}
+
+/* Общий эффект матового стекла для живых тем (облегчён для плавности на слабых ПК) */
+html[data-theme="cozy_fireplace"] .chat-header,
+html[data-theme="cozy_fireplace"] .input-area,
+html[data-theme="cozy_fireplace"] .sidebar,
+html[data-theme="new_year_frost"] .chat-header,
+html[data-theme="new_year_frost"] .input-area,
+html[data-theme="new_year_frost"] .sidebar,
+html[data-theme="gold_silver"] .chat-header,
+html[data-theme="gold_silver"] .input-area,
+html[data-theme="gold_silver"] .sidebar,
+html[data-theme="garland_rgb"] .chat-header,
+html[data-theme="garland_rgb"] .input-area,
+html[data-theme="garland_rgb"] .sidebar {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+html[data-theme="cozy_fireplace"] .msg-wrapper:not(.me) .msg {
+  border: 1px solid rgba(251, 191, 36, 0.16);
+}
+
+html[data-theme="cozy_fireplace"] .msg-wrapper.me .msg {
+  border: 1px solid rgba(253, 186, 116, 0.24);
+}
+
+html[data-theme="new_year_frost"] .chat-header,
+html[data-theme="new_year_frost"] .input-area {
+  border-color: rgba(186, 230, 253, 0.22);
+}
+
+html[data-theme="new_year_frost"] .msg-wrapper:not(.me) .msg {
+  border: 1px solid rgba(125, 211, 252, 0.2);
+}
+
+html[data-theme="gold_silver"] .chat-header {
+  border-bottom: 1px solid rgba(234, 179, 8, 0.28);
+  box-shadow: 0 2px 16px rgba(234, 179, 8, 0.08);
+}
+
+html[data-theme="gold_silver"] .msg-wrapper:not(.me) .msg {
+  border: 1px solid rgba(226, 232, 240, 0.24);
+}
+
+html[data-theme="garland_rgb"] .chat-header {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="garland_rgb"] .msg-wrapper:not(.me) .msg {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="garland_rgb"] .msg-wrapper.me .msg {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+html[data-theme="red_green_tree"] .chat-header {
+  border-bottom: 1px solid rgba(220, 38, 38, 0.28);
+}
+
+html[data-theme="cyberpunk"] .msg-wrapper.me .msg {
+  box-shadow: 0 0 14px rgba(236, 72, 153, 0.35);
+}
+
+/* Бейдж анимации на карточке темы */
+.catty-theme-live-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  vertical-align: middle;
+}
+
+/* Шире окно Studio + вкладки без горизонтального скроллбара и без сплющивания */
+#studio-modal .studio-box {
+  width: 760px;
+  max-width: 95vw;
+  max-height: 90vh;
+}
+
+#studio-modal .studio-box > div:last-child {
+  min-height: 0;
+}
+
+#studio-modal .studio-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border-hairline);
+  overflow: visible;
+  background: var(--bg-sidebar);
+}
+
+#settings-modal .settings-top-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 10px 18px;
+  overflow: visible;
+}
+
+#settings-modal .settings-top-tabs .settings-top-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+#studio-modal .studio-tabs-bar .studio-tab-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 7px 11px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.studio-badge-new {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  vertical-align: middle;
+  line-height: 1.3;
+}
+
+.theme-card.theme-card-festive {
+  border-color: rgba(250, 204, 21, 0.24);
+}
+
+/* Конструктор своей темы */
+.v27-section-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v27-section-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v27-section-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.v27-section-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.v27-builder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.v27-builder-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.v27-builder-toggle-btn:hover {
+  border-color: var(--accent);
+}
+
+.v27-builder-status {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+.v27-builder-status.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.v27-builder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.v27-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v27-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.v27-preset-chip:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.v27-preset-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
+}
+
+.v27-color-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.v27-color-field-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v27-color-field-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v27-color-field input[type="color"] {
+  width: 28px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.v27-hex-input {
+  width: 74px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: "CattyMono", Consolas, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.v27-hex-input:focus {
+  border-color: var(--accent);
+}
+
+.v27-rgb-meta {
+  font-family: "CattyMono", Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.v27-preview-chat {
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 92px;
+  overflow: hidden;
+  position: relative;
+}
+
+.v27-preview-bubble {
+  max-width: 78%;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.v27-preview-bubble.peer {
+  align-self: flex-start;
+}
+
+.v27-preview-bubble.me {
+  align-self: flex-end;
+}
+
+.v27-saved-themes-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v27-saved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.v27-saved-chip:hover {
+  border-color: var(--accent);
+}
+
+.v27-saved-chip-del {
+  color: #f87171;
+  font-weight: 800;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+/* Вкладка шрифтов */
+.v27-font-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.v27-font-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.v27-font-card:hover {
+  border-color: var(--accent);
+}
+
+.v27-font-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.v27-font-sample {
+  font-size: 15px;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.v27-font-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.v27-font-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.v27-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v27-pill-btn {
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.v27-pill-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Вкладка Праздники */
+.v27-event-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v27-event-card.active {
+  border-color: rgba(125, 211, 252, 0.45);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.1);
+}
+
+.v27-event-soon {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+/* Снег на фоне чата */
+#catty-snow-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Мягкие объёмные сугробы в стиле Sota Connect (точные пропорции без растягивания) */
+.catty-snow-host {
+  position: relative !important;
+}
+
+.catty-snow-cap {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: -6px;
+  height: 15px;
+  z-index: 9;
+  pointer-events: none;
+  overflow: visible;
+  user-select: none;
+}
+
+.catty-snow-cap.cap-composer {
+  left: 2px;
+  right: 2px;
+  top: -8px;
+  height: 13px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.catty-snow-cap.cap-bar {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 12px;
+  z-index: 12;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.catty-snow-cap.cap-bottom {
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 0;
+  height: 12px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.catty-snow-cap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  transform-origin: center bottom;
+  transform: scaleY(var(--snow-sy, 0));
+  opacity: var(--snow-op, 0);
+  filter: drop-shadow(0 2px 3px rgba(10, 18, 32, 0.34)) drop-shadow(0 0 4px rgba(224, 242, 254, 0.22));
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.65s ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.catty-snow-cap.cap-bar svg {
+  transform-origin: center top;
+}
+
+.catty-snow-cap.shedding svg {
+  opacity: 0 !important;
+  transform: translateY(7px) scaleY(0.14) !important;
+  transition: transform 0.34s ease-in, opacity 0.30s ease !important;
+}
+
+.catty-snow-cap.cap-bar.shedding svg {
+  transform: translateY(8px) scaleY(0.12) !important;
+}
+
+/* Подвкладки рингтонов (Классические | От автора · Новогодние) */
+.v27-tone-cats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+/* Бета-приветствие v2.7.0 */
+#v27-beta-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.v27-beta-card {
+  width: 100%;
+  max-width: 470px;
+  background: var(--bg-sidebar);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text-primary);
+}
+
+.v27-beta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.v27-support-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v27-support-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 100%;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.v27-support-link:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

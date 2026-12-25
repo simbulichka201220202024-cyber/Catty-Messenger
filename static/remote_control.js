@@ -1189,7 +1189,7 @@
     if (!agentCfg) return null;
     stopWasapiScreenAudio();
 
-    const ver = encodeURIComponent(window.CATTY_ASSET_VERSION || window.CATTY_APP_VERSION || '2.6.3');
+    const ver = encodeURIComponent(window.CATTY_ASSET_VERSION || window.CATTY_APP_VERSION || '2.7.0');
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) throw new Error('AudioContext недоступен');
 

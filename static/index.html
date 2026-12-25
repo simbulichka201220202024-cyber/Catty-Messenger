@@ -19,12 +19,28 @@
       daylight:{l:1,c:"#eef2f6",s:"#ffffff",h:"rgba(255,255,255,0.94)",u:"#ffffff",e:"#f8fafc",i:"#f1f5f9",tp:"#0f172a",ts:"#334155",tm:"#64748b",a:"#2563eb"},
       forest:{l:0,c:"#081210",s:"#0f1e1a",h:"rgba(15,30,26,0.92)",u:"#152923",e:"#1c362e",i:"#0a1713",tp:"#ecfdf5",ts:"#cbd5e1",tm:"#86a89b",a:"#10b981"},
       espresso:{l:0,c:"#14100e",s:"#1e1815",h:"rgba(30,24,21,0.92)",u:"#28201c",e:"#332924",i:"#171210",tp:"#faf5f0",ts:"#e2d9d0",tm:"#a8988d",a:"#f59e0b"},
-      nordic:{l:0,c:"#0e151f",s:"#16202e",h:"rgba(22,32,46,0.92)",u:"#1d293b",e:"#26354a",i:"#101824",tp:"#f0f9ff",ts:"#cbd5e1",tm:"#8da4be",a:"#0ea5e9"}
+      nordic:{l:0,c:"#0e151f",s:"#16202e",h:"rgba(22,32,46,0.92)",u:"#1d293b",e:"#26354a",i:"#101824",tp:"#f0f9ff",ts:"#cbd5e1",tm:"#8da4be",a:"#0ea5e9"},
+      cyberpunk:{l:0,c:"#090414",s:"#130824",h:"rgba(19,8,36,0.9)",u:"#1c0d33",e:"#271447",i:"#0d061a",tp:"#fdf2f8",ts:"#e9d5ff",tm:"#a78bfa",a:"#ec4899"},
+      emerald_craft:{l:0,c:"#0d1410",s:"#152019",h:"rgba(21,32,25,0.92)",u:"#1c2b21",e:"#24382b",i:"#0f1712",tp:"#ecfdf5",ts:"#d1fae5",tm:"#86efac",a:"#22c55e"},
+      lavender_sunset:{l:0,c:"#141022",s:"#1e1730",h:"rgba(30,23,48,0.9)",u:"#282040",e:"#332852",i:"#161126",tp:"#f5f3ff",ts:"#e9d5ff",tm:"#a5b4fc",a:"#a78bfa"},
+      pure_amoled:{l:0,c:"#000000",s:"#070709",h:"rgba(7,7,9,0.94)",u:"#101014",e:"#18181f",i:"#040406",tp:"#ffffff",ts:"#d4d4d8",tm:"#8b8b96",a:"#60a5fa"},
+      new_year_frost:{l:0,c:"#081421",s:"rgba(11,27,44,0.9)",h:"rgba(13,33,54,0.85)",u:"#122c46",e:"#193a5a",i:"rgba(8,20,33,0.85)",tp:"#f0f9ff",ts:"#e0f2fe",tm:"#7dd3fc",a:"#38bdf8"},
+      cozy_fireplace:{l:0,c:"#160a06",s:"rgba(28,13,8,0.72)",h:"rgba(32,15,9,0.68)",u:"rgba(44,21,12,0.72)",e:"rgba(58,28,16,0.78)",i:"rgba(24,11,6,0.76)",tp:"#fff7ed",ts:"#fed7aa",tm:"#fdba74",a:"#f97316"},
+      gold_silver:{l:0,c:"#111216",s:"#191b22",h:"rgba(25,27,34,0.92)",u:"#22252f",e:"#2c303d",i:"#12141a",tp:"#f8fafc",ts:"#e2e8f0",tm:"#cbd5e1",a:"#eab308"},
+      red_green_tree:{l:0,c:"#071610",s:"#0e241b",h:"rgba(14,36,27,0.92)",u:"#153226",e:"#1c4031",i:"#091b13",tp:"#f0fdf4",ts:"#dcfce7",tm:"#86efac",a:"#ef4444"},
+      garland_rgb:{l:0,c:"#090b12",s:"rgba(14,17,26,0.78)",h:"rgba(16,20,30,0.7)",u:"rgba(22,27,40,0.78)",e:"rgba(31,38,56,0.84)",i:"rgba(12,15,23,0.76)",tp:"#f8fafc",ts:"#e2e8f0",tm:"#94a3b8",a:"#818cf8"}
     };
     var me=localStorage.getItem("catty_me")||"";
     var raw=(me&&localStorage.getItem("catty_appearance_"+me))||localStorage.getItem("catty_appearance")||"";
     var cfg=raw?JSON.parse(raw):{};
-    var t=T[cfg.theme]||T.midnight;
+    var ht=(window.CATTY_HOST_THEME&&typeof window.CATTY_HOST_THEME==="object")?window.CATTY_HOST_THEME:null;
+    var htProfile=null;
+    if(ht){
+      if(me&&ht.by_user&&ht.by_user[me]) htProfile=ht.by_user[me];
+      else if(ht.active) htProfile=ht.active;
+    }
+    var resolvedTheme=(cfg.theme&&T[cfg.theme])?cfg.theme:((htProfile&&T[htProfile.theme])?htProfile.theme:"midnight");
+    var t=T[resolvedTheme]||T.midnight;
     var r=document.documentElement;
     r.style.setProperty("--bg-canvas",t.c);
     r.style.setProperty("--bg-sidebar",t.s);
@@ -35,11 +51,37 @@
     r.style.setProperty("--text-primary",t.tp);
     r.style.setProperty("--text-secondary",t.ts);
     r.style.setProperty("--text-muted",t.tm);
-    var acc=cfg.accent||t.a;
+    var acc=cfg.accent||(htProfile&&htProfile.accent)||t.a;
     r.style.setProperty("--accent",acc);
     r.style.setProperty("--accent-soft",acc+"26");
-    if(!window.IS_CALL_WINDOW) r.style.background=t.c;
-    r.dataset.theme=T[cfg.theme]?cfg.theme:"midnight";
+    var bgCanvas=t.c;
+    var stRaw=(me&&localStorage.getItem("catty_v27_style_"+me))||localStorage.getItem("catty_v27_style")||"";
+    if(stRaw){
+      var st=JSON.parse(stRaw);
+      if(st && st.enabled){
+        if(st.bgColor1){ bgCanvas=st.bgColor1; r.style.setProperty("--bg-canvas",st.bgColor1); }
+        if(st.sidebarBg) r.style.setProperty("--bg-sidebar",st.sidebarBg);
+        if(st.textColor) r.style.setProperty("--text-primary",st.textColor);
+        if(st.accentColor){ r.style.setProperty("--accent",st.accentColor); r.style.setProperty("--accent-soft",st.accentColor+"26"); }
+      }
+      if(st && st.fontFamily){
+        r.dataset.font = st.fontFamily === "pixel_classic" ? "pixel_soft" : st.fontFamily;
+        r.dataset.fontScope = st.fontScope === "headers" ? "headers" : "all";
+      }
+    }else if(htProfile){
+      if(htProfile.custom_enabled){
+        if(htProfile.bg_canvas){ bgCanvas=htProfile.bg_canvas; r.style.setProperty("--bg-canvas",htProfile.bg_canvas); }
+        if(htProfile.bg_surface){ r.style.setProperty("--bg-sidebar",htProfile.bg_surface); r.style.setProperty("--bg-surface",htProfile.bg_surface); r.style.setProperty("--bg-elevated",htProfile.bg_surface); }
+        if(htProfile.text_primary) r.style.setProperty("--text-primary",htProfile.text_primary);
+        if(htProfile.accent){ r.style.setProperty("--accent",htProfile.accent); r.style.setProperty("--accent-soft",htProfile.accent+"26"); }
+      }
+      if(htProfile.font_family){
+        r.dataset.font = htProfile.font_family === "pixel_classic" ? "pixel_soft" : htProfile.font_family;
+        r.dataset.fontScope = htProfile.font_scope === "headers" ? "headers" : "all";
+      }
+    }
+    if(!window.IS_CALL_WINDOW) r.style.background=bgCanvas;
+    r.dataset.theme=resolvedTheme;
     if(t.l)r.classList.add("theme-light");
   }catch(e){}
 })();
@@ -47,23 +89,23 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);height:100vh;overflow:hidden}
-#catty-boot-splash{position:fixed;inset:0;z-index:9999999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,var(--accent-soft,rgba(59,130,246,.18)),transparent 60%),radial-gradient(circle at 50% 85%,rgba(148,163,184,.06),transparent 50%),var(--bg-canvas,#0b1120);color:var(--text-primary,#f1f5f9);transition:opacity .28s ease,transform .28s ease}
+#catty-boot-splash{position:fixed;inset:0;z-index:9999999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,var(--accent-soft,rgba(59,130,246,.18)),transparent 60%),radial-gradient(circle at 50% 85%,rgba(148,163,184,.06),transparent 50%),var(--bg-canvas,#0b1120);color:var(--text-primary,#f1f5f9);contain:layout style;transition:opacity .28s ease,transform .28s ease}
 #catty-boot-splash.hiding{opacity:0;transform:scale(1.015);pointer-events:none}
-.catty-splash-card{display:flex;flex-direction:column;align-items:center;gap:14px;padding:34px 40px 30px;border-radius:26px;background:var(--bg-elevated,rgba(15,23,42,.72));border:1px solid var(--border-hairline,rgba(148,163,184,.16));box-shadow:0 24px 64px rgba(0,0,0,.45),0 0 42px var(--accent-soft,rgba(59,130,246,.14));backdrop-filter:blur(18px);min-width:min(320px,88vw);text-align:center}
+.catty-splash-card{display:flex;flex-direction:column;align-items:center;gap:14px;padding:34px 40px 30px;border-radius:26px;background:var(--bg-surface,#1a253b);border:1px solid var(--border-hairline,rgba(148,163,184,.16));box-shadow:0 24px 64px rgba(0,0,0,.45),0 0 42px var(--accent-soft,rgba(59,130,246,.14));min-width:min(320px,88vw);text-align:center}
 .catty-splash-logo-shell{position:relative;width:96px;height:96px;display:flex;align-items:center;justify-content:center}
-.catty-splash-orbit{position:absolute;inset:-6px;border-radius:30px;border:2px solid transparent;border-top-color:var(--accent,#3b82f6);border-right-color:var(--accent-soft,rgba(59,130,246,.35));animation:cattySplashOrbit 1.4s linear infinite;pointer-events:none}
-.catty-splash-icon-wrap{width:88px;height:88px;border-radius:24px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1);animation:cattySplashFloat 2.4s ease-in-out infinite;background:var(--bg-surface,#1a253b);display:flex;align-items:center;justify-content:center}
+.catty-splash-orbit{position:absolute;inset:-6px;border-radius:30px;border:2px solid transparent;border-top-color:var(--accent,#3b82f6);border-right-color:var(--accent-soft,rgba(59,130,246,.35));animation:cattySplashOrbit 1.4s linear infinite;will-change:transform;pointer-events:none}
+.catty-splash-icon-wrap{width:88px;height:88px;border-radius:24px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1);animation:cattySplashFloat 2.4s ease-in-out infinite;will-change:transform;background:var(--bg-surface,#1a253b);display:flex;align-items:center;justify-content:center}
 .catty-splash-icon-wrap img{width:100%;height:100%;object-fit:cover;display:block}
 .catty-splash-title{font-size:21px;font-weight:800;letter-spacing:-.35px}
-.catty-splash-bar{width:184px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative;margin-top:2px}
-.catty-splash-bar::after{content:"";position:absolute;top:0;bottom:0;left:-45%;width:45%;border-radius:999px;background:var(--accent,#3b82f6);animation:cattySplashSlide 1.15s ease-in-out infinite}
+.catty-splash-bar{width:184px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative;margin-top:2px;contain:strict}
+.catty-splash-bar::after{content:"";position:absolute;top:0;bottom:0;left:0;width:45%;border-radius:999px;background:var(--accent,#3b82f6);animation:cattySplashSlide 1.15s ease-in-out infinite;will-change:transform}
 .catty-splash-status{font-size:12.5px;color:var(--text-secondary,#cbd5e1);font-weight:600;min-height:18px}
 .catty-splash-footer{font-size:11px;color:var(--text-muted,#64748b);font-weight:600;margin-top:2px;letter-spacing:.2px}
 @keyframes cattySplashOrbit{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}
 @keyframes cattySplashFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
-@keyframes cattySplashSlide{0%{left:-45%}100%{left:105%}}
+@keyframes cattySplashSlide{0%{transform:translateX(-100%)}100%{transform:translateX(230%)}}
 .screen{height:100vh;display:flex}
-#auth-screen{justify-content:center;align-items:center;background:radial-gradient(circle at top right,#1e293b,#0f172a);position:relative}
+#auth-screen{justify-content:center;align-items:center;background:radial-gradient(ellipse at 70% 15%,var(--accent-soft,rgba(59,130,246,.18)),transparent 55%),var(--bg-canvas,#0b1120);position:relative}
 .auth-box{background:rgba(30,41,59,.8);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.1);padding:40px;border-radius:24px;width:360px;box-shadow:0 20px 60px rgba(0,0,0,.6);z-index:1}
 .auth-box h1{margin-bottom:25px;font-size:26px;text-align:center;font-weight:800;letter-spacing:-.5px}
 .auth-box input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid #334155;background:rgba(15,23,42,.6);color:#fff;outline:none;margin-bottom:15px;transition:border .2s}
@@ -358,6 +400,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
 </style>
 <link rel="preload" href="/static/mega.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/static/mega.css"></noscript>
+<link rel="stylesheet" href="/static/themes.css">
 </head>
 <body>
 <script>
@@ -384,7 +427,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
     <div class="catty-splash-title">Catty Messenger</div>
     <div class="catty-splash-bar"></div>
     <div class="catty-splash-status" id="catty-splash-status">Подготовка интерфейса...</div>
-    <div class="catty-splash-footer">v2.6.3 · Simbi4ot</div>
+    <div class="catty-splash-footer">v2.7.0 · Simbi4ot</div>
   </div>
 </div>
 
@@ -403,7 +446,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <p>Браузер ругается на безопасность?</p>
       <a href="/cert" download class="cert-btn">📥 Скачать сертификат</a>
       <div class="auth-version-row">
-        <span id="auth-version-label">v2.6.3</span>
+        <span id="auth-version-label">v2.7.0</span>
       </div>
     </div>
   </div>
@@ -662,7 +705,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <button class="key-btn" onclick="openKeyBackupModal('import')">📥 Восстановить</button>
     </div>
     <div class="key-actions" id="profile-version-row" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border-hairline);font-size:12px;color:var(--text-muted);flex-wrap:wrap">
-      <span id="profile-app-version-label">Версия: v2.6.3</span>
+      <span id="profile-app-version-label">Версия: v2.7.0</span>
       <div style="display:flex;align-items:center;gap:10px">
         <label class="profile-auto-row" title="Автоматически скачивать Catty.exe при выходе новой версии">
           <input type="checkbox" id="profile-auto-update-cb" onchange="toggleAutoUpdatePref(this.checked)">
@@ -1267,9 +1310,12 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <h3 style="font-size:18px;font-weight:800">🎨 Темы и обои Catty</h3>
       <button class="icon-btn" onclick="closeStudioModal()">✖</button>
     </div>
-    <div style="display:flex;gap:8px;padding:10px 20px;border-bottom:1px solid var(--border-hairline)">
-      <button class="folder-tab studio-tab-btn active" data-tab="themes" onclick="switchStudioTab('themes')">Темы и акцент</button>
-      <button class="folder-tab studio-tab-btn" data-tab="wallpapers" onclick="switchStudioTab('wallpapers')">Обои чата</button>
+    <div class="studio-tabs-bar">
+      <button class="folder-tab studio-tab-btn active" data-tab="themes" onclick="switchStudioTab('themes')">🎨 Темы и акцент</button>
+      <button class="folder-tab studio-tab-btn" data-tab="wallpapers" onclick="switchStudioTab('wallpapers')">🖼️ Обои чата</button>
+      <button class="folder-tab studio-tab-btn" data-tab="fonts" onclick="switchStudioTab('fonts')">🔤 Шрифты<span class="studio-badge-new">NEW</span></button>
+      <button class="folder-tab studio-tab-btn" data-tab="holidays" onclick="switchStudioTab('holidays')">🎉 Праздники<span class="studio-badge-new">NEW</span></button>
+      <button class="folder-tab studio-tab-btn" data-tab="interface" onclick="switchStudioTab('interface')">📐 Интерфейс</button>
     </div>
     <div style="padding:18px 20px;overflow-y:auto;flex:1">
       <div id="studio-panel-themes" style="display:flex;flex-direction:column;gap:16px">
@@ -1281,6 +1327,32 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
           <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:8px">АКЦЕНТНЫЙ ЦВЕТ</div>
           <div class="accent-row" id="studio-accents-row"></div>
         </div>
+        <div id="v27-custom-theme-builder"></div>
+      </div>
+      <div id="studio-panel-wallpapers" style="display:none;flex-direction:column;gap:14px">
+        <div class="studio-grid" id="studio-wallpapers-grid"></div>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <label class="create-group-btn" style="padding:8px 14px;cursor:pointer">
+            🖼️ Загрузить свои обои
+            <input type="file" accept="image/*" style="display:none" onchange="handleWallpaperUpload(this)">
+          </label>
+          <span style="font-size:12px;color:var(--text-muted)">Затемнение: <b id="studio-wp-dim-val">30%</b></span>
+          <input type="range" id="studio-wp-dim" min="0" max="80" value="30" oninput="updateWallpaperDim(this.value)" style="flex:1;min-width:120px;accent-color:var(--accent)">
+        </div>
+        <div class="v27-section-card">
+          <div class="studio-slider-row">
+            <div class="studio-slider-hdr"><span>Размытие обоев (блюр)</span><b id="studio-wp-blur-val">0 px</b></div>
+            <input type="range" id="studio-wp-blur" min="0" max="20" step="1" value="0" oninput="updateWallpaperBlur(this.value)">
+          </div>
+          <div class="studio-slider-row">
+            <div class="studio-slider-hdr"><span>Масштаб обоев</span><b id="studio-wp-scale-val">100%</b></div>
+            <input type="range" id="studio-wp-scale" min="100" max="150" step="5" value="100" oninput="updateWallpaperScale(this.value)">
+          </div>
+        </div>
+      </div>
+      <div id="studio-panel-fonts" style="display:none;flex-direction:column;gap:14px"></div>
+      <div id="studio-panel-holidays" style="display:none;flex-direction:column;gap:14px"></div>
+      <div id="studio-panel-interface" style="display:none;flex-direction:column;gap:14px">
         <div class="studio-scale-box">
           <div style="font-size:12px;font-weight:700;color:var(--text-muted)">РАЗМЕР ТЕКСТА И ИНТЕРФЕЙСА</div>
           <div class="scale-presets">
@@ -1304,17 +1376,6 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
           </div>
         </div>
       </div>
-      <div id="studio-panel-wallpapers" style="display:none;flex-direction:column;gap:14px">
-        <div class="studio-grid" id="studio-wallpapers-grid"></div>
-        <div style="display:flex;align-items:center;gap:12px">
-          <label class="create-group-btn" style="padding:8px 14px;cursor:pointer">
-            🖼️ Загрузить свои обои
-            <input type="file" accept="image/*" style="display:none" onchange="handleWallpaperUpload(this)">
-          </label>
-          <span style="font-size:12px;color:var(--text-muted)">Затемнение: <b id="studio-wp-dim-val">30%</b></span>
-          <input type="range" id="studio-wp-dim" min="0" max="80" value="30" oninput="updateWallpaperDim(this.value)" style="flex:1;accent-color:var(--accent)">
-        </div>
-      </div>
     </div>
   </div>
 </div>
@@ -1331,6 +1392,7 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
       <button type="button" class="folder-tab settings-top-tab" data-tab="data" onclick="switchSettingsTab('data')">💾 Данные и память</button>
       <button type="button" class="folder-tab settings-top-tab" data-tab="keys" onclick="switchSettingsTab('keys')">⌨️ Клавиши</button>
       <button type="button" class="folder-tab settings-top-tab" data-tab="security" onclick="switchSettingsTab('security')">🛡️ Безопасность</button>
+      <button type="button" class="folder-tab settings-top-tab" data-tab="support" onclick="switchSettingsTab('support')">🐞 Ошибки</button>
     </div>
 
     <!-- Вкладка 0: Аккаунт -->
@@ -1464,23 +1526,9 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
           </div>
         </div>
         <div class="settings-subpanel" data-subpanel="ringtones" style="display:none;flex-direction:column;gap:14px">
-          <div class="settings-card">
-            <div class="settings-card-title">
-              <span>💬 Звук сообщений</span>
-              <div style="display:flex;gap:6px;align-items:center">
-                <label class="create-group-btn" style="cursor:pointer">
-                  📁 Свой файл (до 25 МБ)
-                  <input type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm" style="display:none" onchange="handleCustomRingtoneUpload('msg', this)">
-                </label>
-                <button type="button" id="settings-msg-tone-del" class="create-group-btn" style="display:none;color:#f87171;border-color:rgba(239,68,68,.4)" onclick="deleteCustomRingtone('msg')">🗑️</button>
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;padding:6px 0 2px">
-              <span style="font-size:12.5px;color:var(--text-muted);white-space:nowrap">🔊 Громкость: <b id="pref-msg-volume-val" style="color:var(--text-primary)">100%</b></span>
-              <input type="range" id="pref-msg-volume" min="0" max="250" step="5" value="100" style="flex:1;accent-color:var(--accent)" oninput="onToneVolumeChange('msg', this.value, false)" onchange="onToneVolumeChange('msg', this.value, true)">
-            </div>
-            <div id="settings-msg-custom-info" class="settings-card-sub">Свой файл не загружен (MP3, WAV, OGG, WebM до 25 МБ)</div>
-            <div class="ringtone-grid" id="settings-msg-ringtones"></div>
+          <div class="v27-tone-cats">
+            <button type="button" class="v27-pill-btn v27-tone-cat-btn active" data-cat="classic" onclick="switchRingtoneCategory('classic')">🎵 Классические</button>
+            <button type="button" class="v27-pill-btn v27-tone-cat-btn" data-cat="holiday" onclick="switchRingtoneCategory('holiday')">🎄 От автора · Новогодние</button>
           </div>
           <div class="settings-card">
             <div class="settings-card-title">
@@ -1499,6 +1547,24 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
             </div>
             <div id="settings-call-custom-info" class="settings-card-sub">Свой файл не загружен (MP3, WAV, OGG, WebM до 25 МБ)</div>
             <div class="ringtone-grid" id="settings-call-ringtones"></div>
+          </div>
+          <div class="settings-card">
+            <div class="settings-card-title">
+              <span>💬 Звук сообщений</span>
+              <div style="display:flex;gap:6px;align-items:center">
+                <label class="create-group-btn" style="cursor:pointer">
+                  📁 Свой файл (до 25 МБ)
+                  <input type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm" style="display:none" onchange="handleCustomRingtoneUpload('msg', this)">
+                </label>
+                <button type="button" id="settings-msg-tone-del" class="create-group-btn" style="display:none;color:#f87171;border-color:rgba(239,68,68,.4)" onclick="deleteCustomRingtone('msg')">🗑️</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding:6px 0 2px">
+              <span style="font-size:12.5px;color:var(--text-muted);white-space:nowrap">🔊 Громкость: <b id="pref-msg-volume-val" style="color:var(--text-primary)">100%</b></span>
+              <input type="range" id="pref-msg-volume" min="0" max="250" step="5" value="100" style="flex:1;accent-color:var(--accent)" oninput="onToneVolumeChange('msg', this.value, false)" onchange="onToneVolumeChange('msg', this.value, true)">
+            </div>
+            <div id="settings-msg-custom-info" class="settings-card-sub">Свой файл не загружен (MP3, WAV, OGG, WebM до 25 МБ)</div>
+            <div class="ringtone-grid" id="settings-msg-ringtones"></div>
           </div>
         </div>
       </div>
@@ -1780,6 +1846,11 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
         </div>
       </div>
     </div>
+
+    <!-- Вкладка 5: Ошибки и фидбек (v2.7.0) -->
+    <div id="settings-panel-support" style="display:none;flex-direction:column;flex:1;overflow:hidden">
+      <div class="settings-modal-body" id="settings-support-body"></div>
+    </div>
   </div>
 </div>
 
@@ -1873,6 +1944,9 @@ html,body{background:var(--bg-canvas,#0b1120);color:var(--text-primary,#e2e8f0);
 <script src="/static/camera_fx.js"></script>
 <script src="/static/remote_control.js"></script>
 <script src="/static/mega.js"></script>
+<script src="/static/themes.js"></script>
+<script src="/static/events.js"></script>
+<script src="/static/beta.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const DEF_AV = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#334155"/><circle cx="32" cy="24" r="11" fill="#94a3b8"/><path d="M13 54c3-10 12-16 19-16s16 6 19 16" fill="#94a3b8"/></svg>');
@@ -2414,7 +2488,7 @@ function compareSemVer(a, b){
 
 function getEffectiveAppVersion(){
   const cv = (typeof getClientAppVersion === 'function' ? getClientAppVersion() : '') || '';
-  const sv = window.CATTY_APP_VERSION || '2.6.3';
+  const sv = window.CATTY_APP_VERSION || '2.7.0';
   if(!cv) return sv;
   return compareSemVer(cv, sv) <= 0 ? cv : sv;
 }
@@ -2440,8 +2514,8 @@ function getMyCapabilities(){
 
 function getMyCompatSummary(){
   return {
-    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.6.3',
-    ui_version: window.CATTY_APP_VERSION || '2.6.3',
+    client_version: (typeof getClientAppVersion === 'function' ? getClientAppVersion() : null) || window.CATTY_APP_VERSION || '2.7.0',
+    ui_version: window.CATTY_APP_VERSION || '2.7.0',
     protocol_version: CATTY_PROTOCOL_VERSION,
     legacy: false,
     caps: getMyCapabilities()
@@ -3463,7 +3537,7 @@ function getClientAppVersion(){
     const saved=sessionStorage.getItem('catty_client_exe_version');
     if(saved) return saved;
   }catch(e){}
-  return window.CATTY_APP_VERSION || '2.6.3';
+  return window.CATTY_APP_VERSION || '2.7.0';
 }
 
 function updateAppVersionLabels(){
@@ -3640,8 +3714,20 @@ window.onload=async()=>{
     const st=$("catty-splash-status");
     const hasTok = Boolean(authToken || localStorage.getItem("catty_token") || sessionStorage.getItem("catty_session_token"));
     if(hasTok && st) st.textContent="Подключение к аккаунту...";
-    if(await tryAutoLogin())startApp();
-    else{
+    if(await tryAutoLogin()){
+      if(st) st.textContent="Загрузка чатов...";
+      await new Promise(res => requestAnimationFrame(res));
+      const bootReadyPromise = startApp();
+      _signalHostWindowReady("/host/window/ready");
+      if(bootReadyPromise && typeof bootReadyPromise.then === "function"){
+        await Promise.race([
+          bootReadyPromise,
+          new Promise(res => setTimeout(res, 6000)),
+        ]);
+      }
+      if(st) st.textContent="Готово";
+      await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+    }else{
       $("auth-screen").style.display="flex";$("app").style.display="none";
       try{
         const notice = sessionStorage.getItem("catty_auto_logout_notice");
@@ -3655,7 +3741,7 @@ window.onload=async()=>{
     if(typeof clearHeaderMiniFocus==='function') clearHeaderMiniFocus(500);
     _signalHostWindowReady("/host/window/ready");
     requestAnimationFrame(()=>{
-      setTimeout(()=>_hideBootSplash(false), 80);
+      setTimeout(()=>_hideBootSplash(false), 60);
     });
   }
 };
@@ -3927,7 +4013,7 @@ function startApp(){
   loadUserLocalCaches();
   if(typeof applyCallAudioFromStorage==='function') applyCallAudioFromStorage();
   if(typeof syncHotkeyDynamicLabels==='function') syncHotkeyDynamicLabels();
-  applyAppearance(undefined, { smooth: true });
+  applyAppearance(undefined, { smooth: false });
   checkInitialPinLock();
   updateAvatarUI();
   shouldReconnect=true;
@@ -3936,9 +4022,11 @@ function startApp(){
     .then(()=>{ startKeyRotationMonitor(); if(typeof loadAndSyncUserSettings==='function') return loadAndSyncUserSettings(); })
     .catch(()=>{});
 
-  loadLastMessages();
-  loadGroups();
-  refreshUsersDirectory(true).catch(()=>{});
+  const initialDataPromise = Promise.allSettled([
+    loadLastMessages(),
+    loadGroups(),
+    refreshUsersDirectory(true),
+  ]);
   updateAppVersionLabels();
   initSessionActivityWatchers();
   checkServerVersion();
@@ -3957,6 +4045,7 @@ function startApp(){
   if(!myOnboardingDone && typeof openOnboardingWizard==='function'){
     setTimeout(()=>openOnboardingWizard(), 180);
   }
+  return initialDataPromise;
 }
 
 async function loadLastMessages(){
@@ -4029,6 +4118,7 @@ function confirmHostCloseMinimize(){
 
 async function confirmHostCloseQuit(){
   $("host-close-modal").style.display = "none";
+  if(typeof window.syncHostThemeToServer === 'function') window.syncHostThemeToServer(undefined, true);
   if(typeof window.onHostMainShuttingDown === 'function') window.onHostMainShuttingDown();
   if(typeof flushSettingsSync === 'function') await flushSettingsSync(false).catch(()=>{});
   fetch("/host/window/quit", {method:"POST", headers:authHeaders()}).catch(()=>{});
@@ -4862,12 +4952,37 @@ function stopActiveVoice(){
   activeVoiceAudio=null;activeVoicePlayBtn=null;activeVoiceTimeLabel=null;
 }
 
+const _CHAT_HISTORY_PAGE_SIZE = 60;
+const _decryptedMsgCache = new Map();
+function _makeMsgCacheKey(scope, target, m){
+  const t = String(m.text || "");
+  return `${scope}:${target}:${m.id}:${t.length}:${t.slice(0,12)}:${t.slice(-12)}`;
+}
+function _getCachedDecryptedMsg(cacheKey){
+  return _decryptedMsgCache.get(cacheKey) || null;
+}
+function _setCachedDecryptedMsg(cacheKey, msgObj){
+  if(!cacheKey || !msgObj) return;
+  if(_decryptedMsgCache.size >= 600){
+    const oldestKey = _decryptedMsgCache.keys().next().value;
+    if(oldestKey !== undefined) _decryptedMsgCache.delete(oldestKey);
+  }
+  _decryptedMsgCache.set(cacheKey, {
+    text: msgObj.text,
+    _decrypted: msgObj._decrypted,
+    _e2eeMedia: msgObj._e2eeMedia,
+    _e2eeAlbum: msgObj._e2eeAlbum,
+    _e2eeFailed: msgObj._e2eeFailed,
+  });
+}
+
 async function openChat(username){
   if(!username)return;
   stopActiveVoice();
   currentGroupId=null;
   currentChat=username;
   currentMsgsCache=[];
+  window._currentMsgById = new Map();
   currentPins=[];
   oldestLoadedMsgId=null;
   hasMoreHistory=false;
@@ -4949,22 +5064,33 @@ async function openChat(username){
     btns.append(callBtn,videoBtn);
   }
   header.append(info,btns);
-  $("msgs").innerHTML="";
+  const msgsBox=$("msgs");
+  msgsBox.innerHTML="";
   try{
-    const res=await fetch(`/history/${encodeURIComponent(me)}/${encodeURIComponent(username)}?limit=300`,{headers:authHeaders()});
+    const res=await fetch(`/history/${encodeURIComponent(me)}/${encodeURIComponent(username)}?limit=${_CHAT_HISTORY_PAGE_SIZE}`,{headers:authHeaders()});
     if(res.ok && currentChat===username && currentGroupId===null){
       const msgs=await res.json();
       await fetchPeerPubKey(username).catch(()=>null);
       oldestLoadedMsgId = msgs.length ? Number(msgs[0].id) : null;
-      hasMoreHistory = msgs.length >= 300;
-      renderLoadOlderControl();
+      hasMoreHistory = msgs.length >= _CHAT_HISTORY_PAGE_SIZE;
 
+      const frag = document.createDocumentFragment();
       for (const m of msgs) {
           if(currentChat!==username || currentGroupId!==null) return;
           if(m.sender!==me && typeof isUserBlocked==='function' && isUserBlocked(m.sender)) continue;
-          await decryptAndUnpackMessage(m, username, false);
-          addMsg(m, m.sender === me, false, { deferSidePanels: true });
+          const ck = _makeMsgCacheKey("dm", username, m);
+          const cached = _getCachedDecryptedMsg(ck);
+          if(cached && !cached._e2eeFailed){
+            Object.assign(m, cached);
+          }else{
+            await decryptAndUnpackMessage(m, username, false);
+            if(!m._e2eeFailed) _setCachedDecryptedMsg(ck, m);
+          }
+          addMsg(m, m.sender === me, false, { deferSidePanels: true, batchContainer: frag });
       }
+      msgsBox.appendChild(frag);
+      renderLoadOlderControl();
+      msgsBox.scrollTop = msgsBox.scrollHeight;
 
       sendReadAckIfVisible(username);
       loadChatPins();
@@ -5007,8 +5133,8 @@ async function loadOlderMessages(){
   const prevTop=box.scrollTop;
   try{
     const url=isGrp
-      ? `/groups/${targetGid}/history?limit=300&before_id=${oldestLoadedMsgId}`
-      : `/history/${encodeURIComponent(me)}/${encodeURIComponent(targetDm)}?limit=300&before_id=${oldestLoadedMsgId}`;
+      ? `/groups/${targetGid}/history?limit=${_CHAT_HISTORY_PAGE_SIZE}&before_id=${oldestLoadedMsgId}`
+      : `/history/${encodeURIComponent(me)}/${encodeURIComponent(targetDm)}?limit=${_CHAT_HISTORY_PAGE_SIZE}&before_id=${oldestLoadedMsgId}`;
     const res=await fetch(url,{headers:authHeaders()});
     if(!res.ok){ hasMoreHistory=false; return false; }
     const msgs=await res.json();
@@ -5018,7 +5144,7 @@ async function loadOlderMessages(){
       return false;
     }
     oldestLoadedMsgId=Number(msgs[0].id);
-    hasMoreHistory=msgs.length >= 300;
+    hasMoreHistory=msgs.length >= _CHAT_HISTORY_PAGE_SIZE;
     if(isGrp){
       const senders=[...new Set(msgs.map(m=>m.sender).filter(Boolean))];
       await fetchPeerPubKeysBatch(senders).catch(()=>{});
@@ -5028,7 +5154,14 @@ async function loadOlderMessages(){
     const frag=document.createDocumentFragment();
     for(const m of msgs){
       if(m.sender!==me && typeof isUserBlocked==='function' && isUserBlocked(m.sender)) continue;
-      await decryptAndUnpackMessage(m, isGrp ? targetGid : targetDm, isGrp);
+      const ck = _makeMsgCacheKey(isGrp ? "g" : "dm", isGrp ? targetGid : targetDm, m);
+      const cached = _getCachedDecryptedMsg(ck);
+      if(cached && !cached._e2eeFailed){
+        Object.assign(m, cached);
+      }else{
+        await decryptAndUnpackMessage(m, isGrp ? targetGid : targetDm, isGrp);
+        if(!m._e2eeFailed) _setCachedDecryptedMsg(ck, m);
+      }
       addMsg(m, m.sender===me, isGrp, { prependContainer: frag, deferSidePanels: true });
     }
     const oldWrap=box.querySelector(".load-older-wrap");
@@ -5064,6 +5197,7 @@ async function openGroup(groupId){
   currentChat=null;
   currentGroupId=groupId;
   currentMsgsCache=[];
+  window._currentMsgById = new Map();
   currentPins=[];
   oldestLoadedMsgId=null;
   hasMoreHistory=false;
@@ -5132,22 +5266,33 @@ async function openGroup(groupId){
   btns.append(searchBtn,drawerBtn,ttlBtn,infoBtn,callBtn,vidBtn);
   header.append(info,btns);
 
-  $("msgs").innerHTML="";
+  const msgsBox=$("msgs");
+  msgsBox.innerHTML="";
   try{
-    const res=await fetch(`/groups/${groupId}/history?limit=300`,{headers:authHeaders()});
+    const res=await fetch(`/groups/${groupId}/history?limit=${_CHAT_HISTORY_PAGE_SIZE}`,{headers:authHeaders()});
     if(res.ok && currentGroupId===groupId){
       const msgs=await res.json();
       const senders=[...new Set(msgs.map(m=>m.sender).filter(Boolean))];
       await fetchPeerPubKeysBatch(senders).catch(()=>{});
       oldestLoadedMsgId = msgs.length ? Number(msgs[0].id) : null;
-      hasMoreHistory = msgs.length >= 300;
-      renderLoadOlderControl();
+      hasMoreHistory = msgs.length >= _CHAT_HISTORY_PAGE_SIZE;
+      const frag = document.createDocumentFragment();
       for(const m of msgs){
         if(currentGroupId!==groupId) return;
         if(m.sender!==me && typeof isUserBlocked==='function' && isUserBlocked(m.sender)) continue;
-        await decryptAndUnpackMessage(m, groupId, true);
-        addMsg(m, m.sender===me, true, { deferSidePanels: true });
+        const ck = _makeMsgCacheKey("g", groupId, m);
+        const cached = _getCachedDecryptedMsg(ck);
+        if(cached && !cached._e2eeFailed){
+          Object.assign(m, cached);
+        }else{
+          await decryptAndUnpackMessage(m, groupId, true);
+          if(!m._e2eeFailed) _setCachedDecryptedMsg(ck, m);
+        }
+        addMsg(m, m.sender===me, true, { deferSidePanels: true, batchContainer: frag });
       }
+      msgsBox.appendChild(frag);
+      renderLoadOlderControl();
+      msgsBox.scrollTop = msgsBox.scrollHeight;
       if(ws && ws.readyState===1 && !document.hidden){
         const lastId=msgs.length?Number(msgs[msgs.length-1].id):null;
         ws.send(JSON.stringify({type:"group_read_ack",group_id:groupId,last_id:lastId}));
@@ -6574,12 +6719,18 @@ function addMsg(m,isMe,isGroup=false,opts={}){
   const isPrepend = Boolean(opts && opts.prependContainer);
   const isGrpFlag = Boolean(isGroup || m.group_id);
   const cacheEntry = Object.assign({}, m, { group_id: isGrpFlag ? (m.group_id || currentGroupId) : undefined });
-  const existingIdx = currentMsgsCache.findIndex(x => Number(x.id)===Number(m.id) && Boolean(x.group_id)===isGrpFlag);
-  if(existingIdx >= 0) currentMsgsCache[existingIdx] = cacheEntry;
-  else {
+  const cacheKeyMap = `${isGrpFlag ? 'g' : 'd'}:${Number(m.id)}`;
+  if(!(window._currentMsgById instanceof Map)) window._currentMsgById = new Map();
+  const prevMapEntry = window._currentMsgById.get(cacheKeyMap);
+  if(prevMapEntry){
+    const existingIdx = currentMsgsCache.indexOf(prevMapEntry);
+    if(existingIdx >= 0) currentMsgsCache[existingIdx] = cacheEntry;
+    else currentMsgsCache.push(cacheEntry);
+  }else{
     currentMsgsCache.push(cacheEntry);
     if(isPrepend) currentMsgsCache.sort((a,b)=>Number(a.id)-Number(b.id));
   }
+  window._currentMsgById.set(cacheKeyMap, cacheEntry);
 
   const wrap=document.createElement("div");
   wrap.className="msg-wrapper"+(isMe?" me":"");
@@ -6612,7 +6763,9 @@ function addMsg(m,isMe,isGroup=false,opts={}){
     md.appendChild(fwd);
   }
   if(m.reply_to_id){
-    const targetMsg = currentMsgsCache.find(x => Number(x.id) === Number(m.reply_to_id) && Boolean(x.group_id) === isGrpFlag);
+    const targetMsg = (window._currentMsgById instanceof Map)
+      ? window._currentMsgById.get(`${isGrpFlag ? 'g' : 'd'}:${Number(m.reply_to_id)}`)
+      : currentMsgsCache.find(x => Number(x.id) === Number(m.reply_to_id) && Boolean(x.group_id) === isGrpFlag);
     const rq = document.createElement("div");
     rq.className = "msg-reply-quote";
     rq.onclick = (ev) => { ev.stopPropagation(); jumpToMessage(m.reply_to_id); };
@@ -6632,13 +6785,13 @@ function addMsg(m,isMe,isGroup=false,opts={}){
     try { callData = JSON.parse(m.text); } catch(e){}
     let icon = callData.call_type === 'video' ? '📹' : '📞';
     let title = callData.call_type === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
-    let sub = ''; let color = '#22c55e';
-    if(callData.status === 'missed') { sub = 'Пропущен'; color = '#ef4444'; }
-    else if(callData.status === 'declined') { sub = 'Отклонён'; color = '#ef4444'; }
-    else if(callData.status === 'outgoing') { sub = 'Исходящий'; color = '#3b82f6'; }
+    let sub = ''; let color = isMe ? '#ffffff' : '#22c55e';
+    if(callData.status === 'missed') { sub = 'Пропущен'; color = isMe ? '#ffe4e6' : '#ef4444'; }
+    else if(callData.status === 'declined') { sub = 'Отклонён'; color = isMe ? '#ffe4e6' : '#ef4444'; }
+    else if(callData.status === 'outgoing') { sub = 'Исходящий'; color = isMe ? '#e0f2fe' : '#3b82f6'; }
     else if(callData.status === 'ended') {
         sub = callData.duration > 0 ? `${Math.floor(callData.duration/60)}:${(callData.duration%60).toString().padStart(2,'0')}` : 'Завершён';
-        color = '#94a3b8';
+        color = isMe ? 'rgba(255,255,255,0.88)' : '#94a3b8';
     }
     const c=document.createElement("div");
     c.className="media-container";
@@ -6647,7 +6800,7 @@ function addMsg(m,isMe,isGroup=false,opts={}){
     icoDiv.style.fontSize="28px"; icoDiv.style.color=color; icoDiv.textContent=icon;
     const infoDiv=document.createElement("div");
     const tDiv=document.createElement("div");
-    tDiv.style.fontWeight="bold"; tDiv.style.color=color; tDiv.style.fontSize="15px"; tDiv.textContent=title;
+    tDiv.style.fontWeight="600"; tDiv.style.color=isMe ? '#ffffff' : color; tDiv.style.fontSize="15px"; tDiv.textContent=title;
     const sDiv=document.createElement("div");
     sDiv.style.fontSize="13px"; sDiv.style.color=color; sDiv.textContent=sub;
     infoDiv.append(tDiv, sDiv);
@@ -6766,14 +6919,11 @@ function addMsg(m,isMe,isGroup=false,opts={}){
     player.append(playBtn,track,timeLabel,speedBtn);
 
     const audio=new Audio();
+    audio.preload="none";
     if(!desc){
       audio.src=mediaUrl(m.text);
-      audio.preload=userPrefs?.autoDownload?.audio ? "metadata" : "none";
-    }else{
-      audio.preload="metadata";
-      if(userPrefs?.autoDownload?.audio){
-        resolveE2eeMediaUrl(desc).then(u=>{ audio.src=u; }).catch(()=>{});
-      }
+    }else if(userPrefs?.autoDownload?.audio){
+      resolveE2eeMediaUrl(desc).then(u=>{ audio.src=u; }).catch(()=>{});
     }
     audio.dataset.totalTime="0:00";
     const speeds=[1, 1.5, 2];
@@ -7013,6 +7163,8 @@ function addMsg(m,isMe,isGroup=false,opts={}){
   wrap.append(av, mdContainer);
   if(opts && opts.prependContainer){
     opts.prependContainer.appendChild(wrap);
+  }else if(opts && opts.batchContainer){
+    opts.batchContainer.appendChild(wrap);
   }else{
     el.appendChild(wrap);
     el.scrollTop=el.scrollHeight;
@@ -11960,6 +12112,7 @@ if(_callBc){
 
 window.addEventListener('beforeunload', ()=>{
   if(!IS_CALL_WINDOW){
+    if(typeof window.syncHostThemeToServer === 'function') window.syncHostThemeToServer(undefined, true);
     if(pc || currentCallWith || groupCallId !== null || _externalCallMode){
       syncCallAudioDuckingState(false, true);
     }
